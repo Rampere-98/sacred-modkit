@@ -4113,8 +4113,12 @@ namespace
         if (s_force < 0)
         {
             const std::wstring sk = skipsPath();
-            const std::wstring ini = sk.substr(0, sk.find_last_of(L"\\/") + 1) + L"SacredBild.ini";
-            s_force = static_cast<int>(GetPrivateProfileIntW(L"Test", L"ForceQuest", 0, ini.c_str()));
+            const std::wstring dir = sk.substr(0, sk.find_last_of(L"\\/"));
+            const std::wstring ini = dir + L"\\SacredBild.ini";
+            // Only in the test copies (folder SacredA<n>): never in the owner's folder nor in the A1 replica's ini.
+            const std::wstring folder = dir.substr(dir.find_last_of(L"\\/") + 1);
+            const bool testCopy = folder.size() == 8 && folder.starts_with(L"SacredA") && folder[7] >= L'2' && folder[7] <= L'8';
+            s_force = testCopy ? static_cast<int>(GetPrivateProfileIntW(L"Test", L"ForceQuest", 0, ini.c_str())) : 0;
             if (s_force > 0)
             {
                 LOG("AutoAttack: [Test] ForceQuest={}: that quest goes first, its giver too", s_force);
