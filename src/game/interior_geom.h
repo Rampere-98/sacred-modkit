@@ -3,7 +3,9 @@
 // an interior, whether the hero is inside the house whose door a goal stands at. No globals, no lock, no file: the
 // doors come in as a vector, so it is unit-tested outside the game (tests/interior_geom_test.cpp, CI "unit-tests").
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 
 namespace InteriorGeom
@@ -13,6 +15,7 @@ namespace InteriorGeom
     struct Door
     {
         bool box = false;
+        bool landings = false;      // from/to hold real nodes' places (the net's indices were valid)
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         int fromX = 0, fromY = 0, toX = 0, toY = 0;
     };
@@ -72,5 +75,44 @@ namespace InteriorGeom
             }
         }
         return false;
+    }
+
+    // Any door with a landing (outside or inside) within r tiles of (x, y).
+    inline bool nearLanding(const std::vector<Door>& doors, int x, int y, int r)
+    {
+        for (const Door& d : doors)
+        {
+            if (d.landings && (cheb(d.fromX, d.fromY, x, y) <= r || cheb(d.toX, d.toY, x, y) <= r))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Where to step to go through the door landing at (landX, landY): the cave's trigger zone if the script has one
+    // near it; else the stair anchor nearest the hero; else the landing itself.
+    inline void stepFor(int landX, int landY, int heroX, int heroY, const std::pair<int, int>* cave,
+                        const std::vector<std::pair<int, int>>& anchors, int& stepX, int& stepY)
+    {
+        stepX = landX;
+        stepY = landY;
+        if (cave)
+        {
+            stepX = cave->first;
+            stepY = cave->second;
+            return;
+        }
+        double best = 1e18;
+        for (const auto& [ax, ay] : anchors)
+        {
+            const double d = std::hypot(ax - heroX, ay - heroY);
+            if (d < best)
+            {
+                best = d;
+                stepX = ax;
+                stepY = ay;
+            }
+        }
     }
 } // namespace InteriorGeom

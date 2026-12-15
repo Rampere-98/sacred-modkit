@@ -24,6 +24,7 @@ static Door door(int x0, int y0, int x1, int y1, int fromX, int fromY, int toX, 
 {
     Door d;
     d.box = box;
+    d.landings = true;
     d.x0 = x0, d.y0 = y0, d.x1 = x1, d.y1 = y1;
     d.fromX = fromX, d.fromY = fromY, d.toX = toX, d.toY = toY;
     return d;
@@ -75,6 +76,35 @@ int main()
     CHECK(insideOf(one, 108, 105, 105, 105));   // cheb 6 from (102,105)
     CHECK(!insideOf(one, 109, 105, 105, 105));  // cheb 7
     CHECK(!insideOf(one, 102, 105, 120, 105));  // point outside the box
+
+    // nearLanding: either landing within r (cheb, inclusive); doors without real landings never count.
+    CHECK(nearLanding(one, 95, 105, 0));        // the outside landing itself
+    CHECK(nearLanding(one, 90, 105, 5));        // cheb 5 from the outside one
+    CHECK(!nearLanding(one, 89, 105, 5));       // cheb 6
+    CHECK(nearLanding(one, 105, 105, 3));       // cheb 3 from the inside landing (102,105)
+    CHECK(!nearLanding(one, 150, 150, 8));
+    CHECK(!nearLanding({}, 95, 105, 8));
+    {
+        Door bad = door(0, 0, 0, 0, 0, 0, 0, 0, false);
+        bad.landings = false;                   // invalid node indices: its (0,0) places are not real
+        CHECK(!nearLanding({bad}, 0, 0, 8));
+    }
+
+    // stepFor: a cave's trigger first; else the anchor nearest the hero; else the landing.
+    {
+        int sx = 0, sy = 0;
+        stepFor(50, 50, 40, 50, nullptr, {}, sx, sy);
+        CHECK(sx == 50 && sy == 50);
+        stepFor(50, 50, 40, 50, nullptr, {{55, 50}, {45, 50}}, sx, sy);
+        CHECK(sx == 45 && sy == 50);            // the hero's side
+        stepFor(50, 50, 60, 50, nullptr, {{55, 50}, {45, 50}}, sx, sy);
+        CHECK(sx == 55 && sy == 50);
+        const std::pair<int, int> trigger{58, 47};
+        stepFor(50, 50, 40, 50, &trigger, {{45, 50}}, sx, sy);
+        CHECK(sx == 58 && sy == 47);            // the cave's zone beats the anchors
+        stepFor(50, 50, 50, 50, nullptr, {{52, 50}, {48, 50}}, sx, sy);
+        CHECK(sx == 52 && sy == 50);            // a tie keeps the first
+    }
 
     if (g_failed)
     {

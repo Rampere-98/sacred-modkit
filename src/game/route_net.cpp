@@ -208,6 +208,7 @@ namespace
             const bool ok = d.from >= 0 && d.to >= 0 && d.from < static_cast<int>(g_nodes.size()) &&
                             d.to < static_cast<int>(g_nodes.size());
             g.box = d.box && ok;
+            g.landings = ok;
             g.x0 = d.x0, g.y0 = d.y0, g.x1 = d.x1, g.y1 = d.y1;
             if (ok)
             {
@@ -833,38 +834,17 @@ bool RouteNet::nearDoorLanding(int x, int y, int r)
     {
         load();
     }
-    for (const Door& d : g_doors)
-    {
-        const Node& a = g_nodes[d.from];
-        const Node& b = g_nodes[d.to];
-        if (cheb(a.x, a.y, x, y) <= r || cheb(b.x, b.y, x, y) <= r)
-        {
-            return true;
-        }
-    }
-    return false;
+    return InteriorGeom::nearLanding(g_geom, x, y, r);
 }
 
 void RouteNet::doorStep(int layer, int landX, int landY, int heroX, int heroY, int& stepX, int& stepY)
 {
-    stepX = landX;
-    stepY = landY;
-    // A cave's way in or out is the script's zone a few tiles off its landing (Manolito, block BE).
-    if (int cx = 0, cy = 0; Teleports::caveTriggerNear(landX, landY, 8, cx, cy))
-    {
-        stepX = cx;
-        stepY = cy;
-        return;
-    }
-    // A house's or cellar's: the stairs anchor by the landing, the one on the hero's side.
-    double best = 1e18;
-    for (const auto& [ax, ay] : Teleports::anchorsNear(layer, landX, landY, 6))
-    {
-        if (const double d = std::hypot(ax - heroX, ay - heroY); d < best)
-        {
-            best = d;
-            stepX = ax;
-            stepY = ay;
-        }
-    }
+    // A cave's way in or out is the script's zone a few tiles off its landing (Manolito, block BE); a house's or
+    // cellar's, the stairs anchor by the landing on the hero's side (the choice is InteriorGeom::stepFor).
+    int cx = 0, cy = 0;
+    const bool cave = Teleports::caveTriggerNear(landX, landY, 8, cx, cy);
+    const std::pair<int, int> trigger{cx, cy};
+    InteriorGeom::stepFor(landX, landY, heroX, heroY, cave ? &trigger : nullptr,
+                          cave ? std::vector<std::pair<int, int>>{} : Teleports::anchorsNear(layer, landX, landY, 6),
+                          stepX, stepY);
 }
