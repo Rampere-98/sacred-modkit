@@ -4,6 +4,7 @@
 #include "game/auto_attack.h"
 #include "game/combat_learn.h"
 #include "game/dead_goal.h"
+#include "game/quest_order_rules.h"
 #include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
@@ -5601,55 +5602,26 @@ namespace
         // A test copy's ask (the coordinator, 2026-11-25: «prueba la 1405 en A4 sin esperar horas»): [Test] ForceQuest=n in
         // SacredBild.ini sends the hero first to quest n whenever it is in the book. Read once; absent or 0 = off.
         const int forceQuest = forcedQuest();
-        std::stable_sort(g_questBook.begin(), g_questBook.end(), [&kept, forceQuest](const QuestGoal& a, const QuestGoal& b) {
-            if (a.blocked != b.blocked)
-            {
-                return !a.blocked;
-            }
-            if (forceQuest > 0 && (a.number == forceQuest) != (b.number == forceQuest))
-            {
-                return a.number == forceQuest;
-            }
-            // By tier first (an escort or a deadline, a quest lost if left, the rest, those for last), then the goal
-            // followed, then the soonest deadline, the campaign's order and the nearest.
-            if (a.tier != b.tier)
-            {
-                return a.tier > b.tier;
-            }
-            // Not a goal skipped (its rank after the list): kept, it stayed first though skipped (A3 501, 2026-11-17:
-            // skipped by the cap at 13:14 and gone for again in the same pass, 2 h with 51 quests done)
-            const bool ak = kept(a) && a.rank <= kOrderCount, bk = kept(b) && b.rank <= kOrderCount;
-            if (ak != bk)
-            {
-                return ak;
-            }
-            if (a.tier == 2 && a.minutesLeft != b.minutesLeft)
-            {
-                return a.minutesLeft < b.minutesLeft;
-            }
-            // The quests taken first, in the book's order: done before more are taken from givers far off (those near are
-            // taken on the way).
-            if ((a.book >= 0) != (b.book >= 0))
-            {
-                return a.book >= 0;
-            }
-            if (a.book >= 0 && a.book != b.book)
-            {
-                return a.book < b.book;
-            }
-            if (a.band != b.band)
-            {
-                return a.band;
-            }
-            if (a.band && a.cost != b.cost)
-            {
-                return a.cost < b.cost;
-            }
-            if (a.rank != b.rank)
-            {
-                return a.rank < b.rank;
-            }
-            return a.distance < b.distance;
+        // The order itself is QuestOrder::before (game/quest_order_rules.h, tested in CI): blocked last, ForceQuest, tier
+        // (an escort or a deadline, a quest lost if left, the rest, those for last), the goal followed (not one skipped,
+        // its rank after the list: A3 501, 2026-11-17, skipped by the cap and gone for again in the same pass), the soonest
+        // deadline, the quests taken first in the book's order, the band's cost, the campaign's order and the nearest.
+        const auto keyOf = [&kept](const QuestGoal& o) {
+            QuestOrder::Key k;
+            k.blocked = o.blocked;
+            k.number = o.number;
+            k.tier = o.tier;
+            k.kept = kept(o);
+            k.rank = o.rank;
+            k.minutesLeft = o.minutesLeft;
+            k.book = o.book;
+            k.band = o.band;
+            k.cost = o.cost;
+            k.distance = o.distance;
+            return k;
+        };
+        std::stable_sort(g_questBook.begin(), g_questBook.end(), [&keyOf, forceQuest](const QuestGoal& a, const QuestGoal& b) {
+            return QuestOrder::before(keyOf(a), keyOf(b), forceQuest, kOrderCount);
         });
         questOrderPass(now, heroLv, tooLow);
         // The quest followed until now given up by the travel (blocked) for another: counted; three times in a row with
