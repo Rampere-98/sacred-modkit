@@ -1,4 +1,5 @@
 #include "game/route_net.h"
+#include "game/interior_geom.h"
 #include "game/map_memory.h"
 #include "game/teleports.h"
 #include "log.h"
@@ -45,6 +46,7 @@ namespace
     std::vector<std::vector<Way>> g_ways;
     std::vector<std::vector<std::pair<int, int>>> g_points;
     std::vector<Door> g_doors;
+    std::vector<InteriorGeom::Door> g_geom; // g_doors' geometry for the pure rules (interior_geom.h), built by load()
     bool g_loaded = false;          // under g_lock, as all here
 
     std::mutex g_lock;
@@ -199,6 +201,21 @@ namespace
         }
         std::fclose(f);
         g_ways.resize(g_nodes.size());
+        g_geom.clear();
+        for (const Door& d : g_doors)
+        {
+            InteriorGeom::Door g;
+            const bool ok = d.from >= 0 && d.to >= 0 && d.from < static_cast<int>(g_nodes.size()) &&
+                            d.to < static_cast<int>(g_nodes.size());
+            g.box = d.box && ok;
+            g.x0 = d.x0, g.y0 = d.y0, g.x1 = d.x1, g.y1 = d.y1;
+            if (ok)
+            {
+                g.fromX = g_nodes[d.from].x, g.fromY = g_nodes[d.from].y;
+                g.toX = g_nodes[d.to].x, g.toY = g_nodes[d.to].y;
+            }
+            g_geom.push_back(g);
+        }
         LOG("RouteNet: net of {} nodes, {} ways and {} doors read in {} ms", g_nodes.size(), ways, g_doors.size(),
             GetTickCount() - t0);
     }
@@ -785,15 +802,7 @@ bool RouteNet::insideOf(int landX, int landY, int x, int y)
     {
         load();
     }
-    for (const Door& d : g_doors)
-    {
-        const Node& to = g_nodes[d.to];
-        if (d.box && cheb(to.x, to.y, landX, landY) <= 6 && x >= d.x0 && x <= d.x1 && y >= d.y0 && y <= d.y1)
-        {
-            return true;
-        }
-    }
-    return false;
+    return InteriorGeom::insideOf(g_geom, landX, landY, x, y);
 }
 
 bool RouteNet::sameInterior(int ax, int ay, int bx, int by)
@@ -803,15 +812,7 @@ bool RouteNet::sameInterior(int ax, int ay, int bx, int by)
     {
         load();
     }
-    for (const Door& d : g_doors)
-    {
-        if (d.box && ax >= d.x0 && ax <= d.x1 && ay >= d.y0 && ay <= d.y1 && bx >= d.x0 && bx <= d.x1 && by >= d.y0 &&
-            by <= d.y1)
-        {
-            return true;
-        }
-    }
-    return false;
+    return InteriorGeom::sameInterior(g_geom, ax, ay, bx, by);
 }
 
 bool RouteNet::insideAtDoor(int heroX, int heroY, int goalX, int goalY, int* centreX, int* centreY, int r)
@@ -821,22 +822,8 @@ bool RouteNet::insideAtDoor(int heroX, int heroY, int goalX, int goalY, int* cen
     {
         load();
     }
-    for (const Door& d : g_doors)
-    {
-        // The way in: from the outside landing (its node) to the inside one, the box the interior's.
-        const Node& from = g_nodes[d.from];
-        if (d.box && cheb(from.x, from.y, goalX, goalY) <= r && heroX >= d.x0 && heroX <= d.x1 && heroY >= d.y0 &&
-            heroY <= d.y1 && !(from.x >= d.x0 && from.x <= d.x1 && from.y >= d.y0 && from.y <= d.y1))
-        {
-            if (centreX && centreY)
-            {
-                *centreX = (d.x0 + d.x1) / 2;
-                *centreY = (d.y0 + d.y1) / 2;
-            }
-            return true;
-        }
-    }
-    return false;
+    // The way in: from the outside landing (its node) to the inside one, the box the interior's.
+    return InteriorGeom::insideAtDoor(g_geom, heroX, heroY, goalX, goalY, centreX, centreY, r);
 }
 
 bool RouteNet::nearDoorLanding(int x, int y, int r)
