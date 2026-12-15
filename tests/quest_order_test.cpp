@@ -1,4 +1,4 @@
-// Characterization tests for QuestOrder::before (src/game/quest_order_rules.h), the comparator questTarget sorts the
+﻿// Characterization tests for QuestBook::before (src/game/quest_order_rules.h), the comparator questTarget sorts the
 // quest book with. Build: g++ -std=c++20 -Isrc/game tests/quest_order_test.cpp -o quest_order_test && ./quest_order_test
 #include "quest_order_rules.h"
 
@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <vector>
 
-using namespace QuestOrder;
+using namespace QuestBook;
 
 static int g_failed = 0;
 #define CHECK(cond)                                                                                                    \

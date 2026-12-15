@@ -5602,12 +5602,12 @@ namespace
         // A test copy's ask (the coordinator, 2026-11-25: «prueba la 1405 en A4 sin esperar horas»): [Test] ForceQuest=n in
         // SacredBild.ini sends the hero first to quest n whenever it is in the book. Read once; absent or 0 = off.
         const int forceQuest = forcedQuest();
-        // The order itself is QuestOrder::before (game/quest_order_rules.h, tested in CI): blocked last, ForceQuest, tier
+        // The order itself is QuestBook::before (game/quest_order_rules.h, tested in CI): blocked last, ForceQuest, tier
         // (an escort or a deadline, a quest lost if left, the rest, those for last), the goal followed (not one skipped,
         // its rank after the list: A3 501, 2026-11-17, skipped by the cap and gone for again in the same pass), the soonest
         // deadline, the quests taken first in the book's order, the band's cost, the campaign's order and the nearest.
         const auto keyOf = [&kept](const QuestGoal& o) {
-            QuestOrder::Key k;
+            QuestBook::Key k;
             k.blocked = o.blocked;
             k.number = o.number;
             k.tier = o.tier;
@@ -5621,7 +5621,7 @@ namespace
             return k;
         };
         std::stable_sort(g_questBook.begin(), g_questBook.end(), [&keyOf, forceQuest](const QuestGoal& a, const QuestGoal& b) {
-            return QuestOrder::before(keyOf(a), keyOf(b), forceQuest, kOrderCount);
+            return QuestBook::before(keyOf(a), keyOf(b), forceQuest, kOrderCount);
         });
         questOrderPass(now, heroLv, tooLow);
         // The quest followed until now given up by the travel (blocked) for another: counted; three times in a row with

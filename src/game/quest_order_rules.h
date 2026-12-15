@@ -1,8 +1,8 @@
-#pragma once
+﻿#pragma once
 // The quest book's ordering, pure (no game memory): the comparator questTarget sorts g_questBook with.
 // Kept apart so it can be tested in CI (g++, tests/quest_order_test.cpp); auto_attack.cpp builds a Key per goal.
 
-namespace QuestOrder
+namespace QuestBook
 {
     struct Key
     {
