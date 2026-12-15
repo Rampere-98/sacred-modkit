@@ -1,0 +1,21 @@
+name: unit-tests
+
+# Pure-logic tests of the agent (no game, no Windows): each tests/*_test.cpp builds with g++ on its own.
+on:
+  push:
+    branches: [pruebas-offline]
+  workflow_dispatch:
+
+jobs:
+  cpp-pure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run tests/*_test.cpp
+        run: |
+          set -e
+          for t in tests/*_test.cpp; do
+            n=$(basename "$t" .cpp)
+            g++ -std=c++20 -Wall -Wextra -Isrc/game "$t" -o "$n"
+            ./"$n"
+          done
