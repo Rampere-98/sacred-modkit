@@ -3,6 +3,8 @@
 #include "game/act.h"
 #include "game/auto_attack.h"
 #include "game/combat_learn.h"
+#include "game/dead_goal.h"
+#include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
 #include "game/agent_save.h"
@@ -4298,14 +4300,20 @@ namespace
     // count. The two warnings of one stretch («at» then «around», under 10 min apart) count once.
     void deadGoal(int32_t number, DWORD now)
     {
+        // The decision itself is DeadGoal::decide (dead_goal.h, unit-tested in CI); this keeps the state and the log.
         if (number <= 0)
         {
             return;
         }
         static std::unordered_map<int32_t, DWORD> s_lastAt;
-        if (const auto it = s_lastAt.find(number); it != s_lastAt.end() && now - it->second < 600000)
+        std::optional<uint32_t> lastAt;
+        if (const auto it = s_lastAt.find(number); it != s_lastAt.end())
         {
-            return;
+            lastAt = it->second;
+        }
+        if (lastAt && now - *lastAt < DeadGoal::kDebounceMs)
+        {
+            return; // same stretch: nothing is counted nor stamped
         }
         s_lastAt[number] = now;
         if (!g_skipsRead)
@@ -4313,19 +4321,19 @@ namespace
             readSkips(now);
         }
         OrderSkip& k = g_orderSkips[number];
-        ++k.dead;
+        DeadGoal::State st{k.until, k.untilDone, k.dead};
+        const DeadGoal::Result r = DeadGoal::decide(number, now, lastAt, st);
+        k.until = st.until;
+        k.untilDone = st.untilDone; // the hours, not the 45-min cap's «back after 3 quests done»
+        k.dead = st.dead;
         g_skipsDirty = true;
-        if (k.dead < 2)
+        if (r.kind == DeadGoal::Kind::First)
         {
             LOG("AutoAttack: quest order: {}: its goal came to nothing (time 1)", number);
             return;
         }
-        const DWORD ms = 3600000u << std::min(k.dead - 2, 2);
-        k.until = now + ms;
-        k.until = k.until ? k.until : 1;
-        k.untilDone = 0; // the hours, not the 45-min cap's «back after 3 quests done»
         LOG("AutoAttack: quest order: {}: its goal came to nothing (time {}): after the whole list for {} h", number, k.dead,
-            ms / 3600000);
+            r.hours);
     }
     int32_t g_orderNext = 0;                                // the first of the list neither done nor failed
     int g_orderPos = 0;                                     // its place, from 1
@@ -6206,7 +6214,7 @@ namespace
             // Only goals the hero can go for: not parked, within 300 tiles of walking, and a side quest not from a
             // region 5+ levels below the hero (the stuck solver, 2026-11-14: A5 level 15 «worth staying» in a 6-10
             // region for 3 quests it never went for, 0 enemies of its level).
-            const bool outgrown = !g.main && z.hi + 5 <= heroLevel;
+            const bool outgrown = ZoneRules::outgrown(g.main, z.hi, heroLevel);
             z.quests += !g.blocked && !outgrown && g.distance < 300.0 * kTileSize && inZone(g.x, g.y);
         }
         for (const auto& [key, f] : g_farmBuilding)
@@ -6216,14 +6224,14 @@ namespace
             int lo = 0, hi = 0;
             // Not far below the hero either: a level 11 Dwarf «worth staying» in a 1-4 region, 269 enemies there
             // giving next to nothing (the analyst, 2026-11-12: 54 xp/h).
-            if (sectorRegion(world, cx, cy) == z.region && sectorLevels(world, cx, cy, lo, hi) && lo <= heroLevel + 5 &&
-                hi + 4 >= heroLevel)
+            if (sectorRegion(world, cx, cy) == z.region && sectorLevels(world, cx, cy, lo, hi) &&
+                ZoneRules::enemiesFit(lo, hi, heroLevel))
             {
                 z.enemies += f.count;
             }
         }
         z.chests = g_chestBuilding && inZone(g_chestX, g_chestY) ? 1 : 0;
-        z.worth = z.quests > 0 || z.enemies >= 3 || z.chests > 0;
+        z.worth = ZoneRules::worthStaying(z.quests, z.enemies, z.chests);
         if (!z.worth)
         {
             // The nearest quest sign anywhere (the book keeps only those within 150 tiles), not spoken to lately and
@@ -6240,7 +6248,7 @@ namespace
                 int signLo = 0, signHi = 0;
                 if (sign.kind != GoalKind::Report &&
                     sectorLevels(world, static_cast<int>(sign.x / kTileSize), static_cast<int>(sign.y / kTileSize), signLo, signHi) &&
-                    signHi + 5 <= heroLevel)
+                    ZoneRules::signRegionTooLow(signHi, heroLevel))
                 {
                     continue;
                 }

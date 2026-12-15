@@ -1,9 +1,9 @@
-name: unit-tests
+﻿name: unit-tests
 
 # Pure-logic tests of the agent (no game, no Windows): each tests/*_test.cpp builds with g++ on its own.
 on:
   push:
-    branches: [pruebas-offline]
+    branches: [pruebas-offline, release-1611b]
   workflow_dispatch:
 
 jobs:
