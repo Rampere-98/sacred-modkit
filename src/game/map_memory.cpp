@@ -191,11 +191,15 @@ namespace
     void change(uint64_t k, Fn fn)
     {
         const int layer = layerOfKey(k), tx = txOfKey(k), ty = tyOfKey(k);
-        std::unique_ptr<Chunk>& chunk = g_chunks[chunkKey(layer, tx, ty)];
-        if (!chunk)
+        const uint64_t ck = chunkKey(layer, tx, ty);
+        auto it = g_chunks.find(ck);
+        if (it == g_chunks.end())
         {
-            chunk = std::make_unique<Chunk>();
+            // Made before the insert: if the allocation throws, no null entry is left in the map (review 21-12, S2).
+            auto fresh = std::make_unique<Chunk>();
+            it = g_chunks.emplace(ck, std::move(fresh)).first;
         }
+        Chunk* chunk = it->second.get();
         Cell& c = chunk->cells[((ty & (kChunkSide - 1)) << kChunkShift) | (tx & (kChunkSide - 1))];
         const bool known = c.known(), visited = c.visits > 0;
         fn(c);
@@ -210,6 +214,10 @@ namespace
     {
         for (const auto& [ck, chunk] : g_chunks)
         {
+            if (!chunk)
+            {
+                continue;
+            }
             const int layer = layerOfKey(ck), cx = txOfKey(ck), cy = tyOfKey(ck);
             for (int i = 0; i < kChunkSide * kChunkSide; ++i)
             {
@@ -2743,6 +2751,10 @@ void MapMemory::save(uint32_t now, uint32_t minMs)
             copy->chunks.reserve(g_chunks.size());      // 16 bytes a chunk: 80 KB
             for (const auto& [ck, chunk] : g_chunks)
             {
+                if (!chunk)
+                {
+                    continue;
+                }
                 copy->chunks.emplace_back(ck, std::make_unique<Chunk>(*chunk));
             }
             copy->landmarks = g_landmarks;
@@ -2764,10 +2776,23 @@ void MapMemory::save(uint32_t now, uint32_t minMs)
         return;
     }
     g_saving = true;
-    std::thread([copy] {
-        writeSave(*copy);
+    try
+    {
+        std::thread([copy] {
+            writeSave(*copy);
+            g_saving = false;
+        }).detach();
+    }
+    catch (const std::exception&)
+    {
+        // No thread (out of memory): saving must not stay blocked for the whole session (review 21-12, S1).
         g_saving = false;
-    }).detach();
+        {
+            const std::lock_guard lock(g_lock);
+            g_dirty = true;
+        }
+        LOG("MapMemory: no thread for saving the map: tried again later");
+    }
 }
 
 void MapMemory::beginRadar()
