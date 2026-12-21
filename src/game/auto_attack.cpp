@@ -8090,8 +8090,27 @@ namespace
                 // Each time again no way, left longer (the player, 2026-11-11: the Daemon «no está teniendo mucha
                 // eficiencia», 40 s lost every 3 min on a quest goal with no way to it): 3, 15, 45 min, then 2 h.
                 static std::unordered_map<uint64_t, int> s_noWay;
+                static std::unordered_map<uint64_t, double> s_closest;   // see the far-approach evidence below
+                static std::unordered_map<uint64_t, DWORD> s_noWayAt;    // tick when the last «no way» block of each tile ends
+                static unsigned s_noWayGeneration = AgentSave::generation();
                 static const DWORD kNoWayMs[] = {180000, 900000, 2700000, 7200000};
+                // The counts belong to one game: a load (another hero, another map) starts them again, and failures
+                // more than an hour apart do not add up (review 21-12: a stale count parks a goal too soon).
+                if (s_noWayGeneration != AgentSave::generation())
+                {
+                    s_noWayGeneration = AgentSave::generation();
+                    s_noWay.clear();
+                    s_closest.clear();
+                    s_noWayAt.clear();
+                }
+                if (const auto last = s_noWayAt.find(key);
+                    last != s_noWayAt.end() && static_cast<int32_t>(now - last->second) > 3600000)
+                {
+                    s_noWay.erase(key);
+                    s_closest.erase(key);
+                }
                 const int times = std::min(++s_noWay[key], 4);
+                s_noWayAt[key] = now + kNoWayMs[times - 1];   // the end of its block: an hour past it the count lapses
                 LOG("AutoAttack: no way found to tile {},{} ({:.0f} tiles, time {}): left {} min", static_cast<int>(x / kTileSize),
                     static_cast<int>(y / kTileSize), d / kTileSize, times, kNoWayMs[times - 1] / 60000);
                 blockTile(key, now + kNoWayMs[times - 1], std::format("no way found (time {})", times).c_str());
@@ -8108,7 +8127,6 @@ namespace
                     ev.region = g_hereRegion.load();
                     // The closest the hero got to this goal over all its tries (t.best is this try's; the map is kept
                     // by tile), for the far-approach park of NoNodeGoal (the analyst, 21-12, §11).
-                    static std::unordered_map<uint64_t, double> s_closest;
                     double& closest = s_closest[key];
                     const double triedAt = t.best / kTileSize;
                     if (closest <= 0.0 || triedAt < closest)
