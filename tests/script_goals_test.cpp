@@ -21,8 +21,9 @@ int main()
 {
     const std::vector<Spot> all = {{10261, 4127, 674}, {10261, 4117, 665}, {10261, 4121, 661}, {1405, 6110, 3111}};
     Spot s{};
-    // 10261 from the journal's centre: the nearest to the hero (at the centre) is a guard spawn, then the others.
-    CHECK(nextSpot(all, 10261, 4084, 659, 4084, 659, {}, 8.0, 60.0, &s) && s.x == 4121 && s.y == 661);
+    // 10261 from the journal's centre: the nearest to the hero (at the centre) is a guard spawn (33.5 tiles against 37.1 and
+    // 45.5), then the others.
+    CHECK(nextSpot(all, 10261, 4084, 659, 4084, 659, {}, 8.0, 60.0, &s) && s.x == 4117 && s.y == 665);
     // Guards visited: the woman is next (the room the hero never entered).
     CHECK(nextSpot(all, 10261, 4084, 659, 4118, 664, {{10261, 4121, 661}, {10261, 4117, 665}}, 8.0, 60.0, &s) && s.x == 4127 &&
           s.y == 674);
