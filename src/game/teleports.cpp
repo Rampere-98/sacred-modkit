@@ -2,6 +2,7 @@
 #include "game/auto_attack.h"
 #include "game/click_walk.h"
 #include "game/sacred_addr.h"
+#include "game/villa_cellar.h"
 #include "log.h"
 #include "patch.h"
 #include "sacred/ui.h"
@@ -56,7 +57,7 @@ namespace
             // Each name, NUL-led, then x and y at +0x40/+0x44 of its record.
             for (size_t i = 1; i + 0x48 <= data.size(); ++i)
             {
-                if (data[i - 1] != 0 || data[i] != 't' || data[i + 1] != 'p')
+                if (data[i - 1] != 0 || data[i] == 0)
                 {
                     continue;
                 }
@@ -66,6 +67,14 @@ namespace
                     continue;
                 }
                 const std::string name(data.data() + i, len);
+                // The script's «tp» names, and the cellars and houses it names otherwise (rg16_villakeller1_rein_ziel /
+                // _raus_ziel, R14_MH_1_...: the same landings as tpreinz/tprausz; the stuck solver, 21-12, quest 15058).
+                const VillaCellar::Parsed cellar = VillaCellar::parse(name);
+                if (name.compare(0, 2, "tp") != 0 && cellar.part != VillaCellar::Part::InLanding &&
+                    cellar.part != VillaCellar::Part::OutLanding)
+                {
+                    continue;
+                }
                 int x = 0, y = 0;
                 std::memcpy(&x, data.data() + i + 0x40, 4);
                 std::memcpy(&y, data.data() + i + 0x44, 4);
@@ -83,6 +92,14 @@ namespace
                     return false;
                 };
                 take("tpstart_", start) || take("tptarget_", target) || take("tpreinz", in) || take("tprausz", out);
+                if (cellar.part == VillaCellar::Part::InLanding)
+                {
+                    in.emplace(cellar.key, std::pair{x, y});
+                }
+                else if (cellar.part == VillaCellar::Part::OutLanding)
+                {
+                    out.emplace(cellar.key, std::pair{x, y});
+                }
             }
         }
         for (const auto& [suffix, o] : out)
