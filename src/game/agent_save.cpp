@@ -1,5 +1,6 @@
 #include "game/agent_save.h"
 #include "game/act.h"
+#include "game/addr_census.h"
 #include "game/cheats.h"
 
 #include <cstdlib>
@@ -356,6 +357,73 @@ namespace
         }
     }
 
+    // The process's regions in address order (VirtualQuery), neighbours of one kind joined (AddrCensus).
+    void walkRegions(std::vector<AddrCensus::Region>& out)
+    {
+        using AddrCensus::Kind;
+        out.clear();
+        SYSTEM_INFO si{};
+        GetSystemInfo(&si);
+        uintptr_t addr = reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress);
+        const uintptr_t top = reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress);
+        MEMORY_BASIC_INFORMATION mbi{};
+        while (addr < top && VirtualQuery(reinterpret_cast<void*>(addr), &mbi, sizeof(mbi)) == sizeof(mbi) && mbi.RegionSize)
+        {
+            const Kind k = mbi.State == MEM_FREE      ? Kind::Free
+                           : mbi.State == MEM_RESERVE ? Kind::Reserved
+                           : mbi.Type == MEM_IMAGE    ? Kind::Image
+                           : mbi.Type == MEM_MAPPED   ? Kind::Mapped
+                                                      : Kind::Private;
+            if (!out.empty() && out.back().kind == k && out.back().base + out.back().size == addr)
+            {
+                out.back().size += mbi.RegionSize;
+            }
+            else
+            {
+                out.push_back({addr, mbi.RegionSize, k});
+            }
+            const uintptr_t next = addr + mbi.RegionSize;
+            if (next <= addr)
+            {
+                break;      // the walk wrapped past the top of a 32-bit space
+            }
+            addr = next;
+        }
+    }
+
+    // One census of the address space (the study of 21-12: the largest free piece fell 2046 -> 31 MB in 47 h): logged
+    // every 6th reading (30 min) or when the largest piece moved 32 MB since the last one logged, with what appeared
+    // inside the big holes since the previous reading.
+    void logCensus()
+    {
+        static std::vector<AddrCensus::Region> s_prev, s_cur;
+        static uint32_t s_reading = 0, s_lastLargest = 0;
+        walkRegions(s_cur);
+        const AddrCensus::Summary s = AddrCensus::summarize(s_cur.data(), s_cur.size());
+        const uint32_t largest = static_cast<uint32_t>(s.top[0].size >> 20);
+        if (AddrCensus::due(++s_reading, 6, largest, s_lastLargest, 32))
+        {
+            s_lastLargest = largest;
+            LOG("AddrSpace: {} MB free in {} pieces, the biggest {} MB at {:x}, {} MB at {:x}, {} MB at {:x}, {} MB at {:x}; "
+                "private {} MB, image {} MB, mapped {} MB, reserved {} MB",
+                s.freeMb, s.freePieces, s.top[0].size >> 20, s.top[0].base, s.top[1].size >> 20, s.top[1].base,
+                s.top[2].size >> 20, s.top[2].base, s.top[3].size >> 20, s.top[3].base, s.privateMb, s.imageMb, s.mappedMb,
+                s.reservedMb);
+            AddrCensus::Region cut[6];
+            const size_t n = AddrCensus::newInHoles(s_prev.data(), s_prev.size(), s_cur.data(), s_cur.size(), 64, cut, 6);
+            for (size_t i = 0; i < n && i < 6; ++i)
+            {
+                LOG("AddrSpace:   new inside a big hole: {} MB {} at {:x}", cut[i].size >> 20,
+                    cut[i].kind == AddrCensus::Kind::Private    ? "private"
+                    : cut[i].kind == AddrCensus::Kind::Mapped   ? "mapped"
+                    : cut[i].kind == AddrCensus::Kind::Reserved ? "reserved"
+                                                                : "image",
+                    cut[i].base);
+            }
+        }
+        s_prev.swap(s_cur);
+    }
+
     // The slot's file written since the close was asked: the save is done, not only sent (with little memory the save
     // takes longer than the ~3 s of a healthy one).
     bool slotWrittenSince(DWORD askedTick)
@@ -419,6 +487,7 @@ namespace
         size_t largest = 0, total = 0;
         measureFreeSpace(largest, total);
         MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
+        logCensus();
     }
 
     // The game is closed by the dll on its own only where saving and loading are automatic (Act, SaveLoad: the training
