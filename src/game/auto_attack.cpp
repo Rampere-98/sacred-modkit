@@ -4096,6 +4096,16 @@ namespace
         int fruitless = 0;      // skips in a row with no step of this quest done (OrderPark: 30 min, 2 h, 6 h, 24 h)
     };
     std::unordered_map<int32_t, OrderSkip> g_orderSkips;
+    // The goals the travel left for now, by tile ((x / kTileSize) << 32 | y / kTileSize): the tick they are held until.
+    // Declared here (not by goalBlocked) so questTarget can say how long and why a goal is held.
+    std::unordered_map<uint64_t, DWORD> g_travelBlocked;
+    // Why a tile is held (telemetry only for the `goal change:` log line; g_travelBlocked decides).
+    std::unordered_map<uint64_t, std::string> g_blockWhy;
+    void blockTile(uint64_t key, DWORD until, const char* why)
+    {
+        g_travelBlocked[key] = until;
+        g_blockWhy[key] = why;
+    }
     // Times in a row the goal followed was given up by the travel (no way for now, left a few minutes) with no step
     // done nor nearer: at 3 it is skipped (A3 2026-11-17 08:50-08:56: 501, 203 and 402 each «no progress for 25 s on
     // this spot: the goal left 3 min» in turn; A5 202, 38 tiles off, «stuck again: left 10 min», then 701, and back).
@@ -5973,6 +5983,67 @@ namespace
         if (pick != told)
         {
             told = pick;
+            // Why the book's first changed to another quest (telemetry, once per change of the chosen goal): the
+            // first criterion of QuestBook::before that put the new one ahead of the old, and how the old stands.
+            static int32_t s_prevNumber = 0;
+            static GoalKind s_prevKind = GoalKind::Journal;
+            static std::unordered_map<int32_t, int> s_visits;   // times a quest was chosen as the book's first
+            if (s_prevNumber != 0 && g.number != 0 && s_prevNumber != g.number)
+            {
+                const auto prev = std::find_if(g_questBook.begin(), g_questBook.end(), [](const QuestGoal& o) {
+                    return o.number == s_prevNumber && o.kind == s_prevKind;
+                });
+                const char* reason = "its goal is gone from the book";
+                std::string oldState = "gone from the book";
+                double oldWay = 0.0;
+                if (prev != g_questBook.end())
+                {
+                    // At the sort the old one was the kept goal and the new one was not.
+                    QuestBook::Key kNew = keyOf(g), kOld = keyOf(*prev);
+                    kNew.kept = false;
+                    kOld.kept = true;
+                    reason = QuestBook::firstDifference(kNew, kOld, forceQuest, kOrderCount);
+                    oldWay = prev->way / kTileSize;
+                    if (prev->blocked)
+                    {
+                        const uint64_t pk = (static_cast<uint64_t>(static_cast<uint32_t>(prev->x / kTileSize)) << 32) |
+                                            static_cast<uint32_t>(prev->y / kTileSize);
+                        const auto held = g_travelBlocked.find(pk);
+                        if (held != g_travelBlocked.end() && static_cast<int>(now - held->second) < 0)
+                        {
+                            const auto why = g_blockWhy.find(pk);
+                            oldState = std::format("blocked {} min more by {}", (held->second - now) / 60000 + 1,
+                                                   why != g_blockWhy.end() ? why->second : std::string("?"));
+                        }
+                        else
+                        {
+                            oldState = "blocked (given up, held or under its level)";
+                        }
+                    }
+                    else if (prev->rank > kOrderCount)
+                    {
+                        oldState = "skipped by the order";
+                    }
+                    else
+                    {
+                        oldState = "waiting behind the new one";
+                    }
+                }
+                const auto kindText = [](GoalKind k) {
+                    return k == GoalKind::Journal ? "journal"
+                           : k == GoalKind::Offer ? "offer"
+                           : k == GoalKind::Giver ? "giver"
+                                                  : "report";
+                };
+                const int visit = ++s_visits[g.number];
+                LOG("AutoAttack: goal change: {} {} -> {} {} because {}; hero at {},{}; prev: way {:.0f} tiles, {}; "
+                    "new: way {:.0f} tiles, cost {:.0f}, band {}; visit {} of this run",
+                    kindText(s_prevKind), s_prevNumber, kindText(g.kind), g.number, reason,
+                    static_cast<int>(heroX / kTileSize), static_cast<int>(heroY / kTileSize), oldWay, oldState,
+                    g.way / kTileSize, g.cost, g.band ? 1 : 0, visit);
+            }
+            s_prevNumber = g.number;
+            s_prevKind = g.kind;
             LOG("AutoAttack: quest book: {} goals ({} done, {} failed), going for: {} {} (weight {}, {} game min left) "
                 "at {:.0f} tiles",
                 g_questBook.size(), g_questsDone, g_questsFailed,
@@ -6907,8 +6978,6 @@ namespace
         }
         return now - since < 120000;
     }
-    std::unordered_map<uint64_t, DWORD> g_travelBlocked;
-
     bool goalBlocked(int32_t x, int32_t y, DWORD now)
     {
         const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(x / kTileSize)) << 32) |
@@ -7709,7 +7778,7 @@ namespace
                 const int times = std::min(++s_noWay[key], 4);
                 LOG("AutoAttack: no way found to tile {},{} ({:.0f} tiles, time {}): left {} min", static_cast<int>(x / kTileSize),
                     static_cast<int>(y / kTileSize), d / kTileSize, times, kNoWayMs[times - 1] / 60000);
-                g_travelBlocked[key] = now + kNoWayMs[times - 1];
+                blockTile(key, now + kNoWayMs[times - 1], std::format("no way found (time {})", times).c_str());
                 t = Travel{};
                 return false;
             }
@@ -8246,7 +8315,7 @@ namespace
                     }
                     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(gx / kTileSize)) << 32) |
                                          static_cast<uint32_t>(gy / kTileSize);
-                    g_travelBlocked[key] = now + 600000;
+                    blockTile(key, now + 600000, "stuck again");
                 };
                 leave(g_questX, g_questY);
                 leave(g_travel.x, g_travel.y);
@@ -9105,8 +9174,9 @@ namespace
                     // The goal walked to: one on the way if so (the order's goal is not the one jammed for)
                     const int32_t gx = g_detouring ? g_detourX : g_questBook.front().x;
                     const int32_t gy = g_detouring ? g_detourY : g_questBook.front().y;
-                    g_travelBlocked[(static_cast<uint64_t>(static_cast<uint32_t>(gx / kTileSize)) << 32) |
-                                    static_cast<uint32_t>(gy / kTileSize)] = now + 180000u * static_cast<DWORD>(s_step);
+                    blockTile((static_cast<uint64_t>(static_cast<uint32_t>(gx / kTileSize)) << 32) |
+                                  static_cast<uint32_t>(gy / kTileSize),
+                              now + 180000u * static_cast<DWORD>(s_step), "no progress (jam)");
                 }
                 else if (samePlace)
                 {
@@ -9902,9 +9972,10 @@ namespace
                     }
                     else if (s_noWayTimes >= 3)
                     {
-                        g_travelBlocked[key] = now + 1200000;
-                        g_travelBlocked[(static_cast<uint64_t>(static_cast<uint32_t>(qx / kTileSize)) << 32) |
-                                        static_cast<uint32_t>(qy / kTileSize)] = now + 1200000;
+                        blockTile(key, now + 1200000, "no way three times in 10 min");
+                        blockTile((static_cast<uint64_t>(static_cast<uint32_t>(qx / kTileSize)) << 32) |
+                                      static_cast<uint32_t>(qy / kTileSize),
+                                  now + 1200000, "no way three times in 10 min");
                         s_noWayTimes = 0;
                         LOG("AutoAttack: no way to the goal {},{} three times in 10 min: left 20 min",
                             static_cast<int>(gx / kTileSize), static_cast<int>(gy / kTileSize));
@@ -9944,13 +10015,14 @@ namespace
             {
                 const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(qx / kTileSize)) << 32) |
                                      static_cast<uint32_t>(qy / kTileSize);
-                g_travelBlocked[key] = now + 900000;
+                blockTile(key, now + 900000, "6 min at the goal, nothing came of it");
                 if (!g_questBook.empty())
                 {
                     // The book's own goal (qx, qy may be a door or the reachable tile nearest it).
                     const QuestGoal& g = goalWalked();
-                    g_travelBlocked[(static_cast<uint64_t>(static_cast<uint32_t>(g.x / kTileSize)) << 32) |
-                                    static_cast<uint32_t>(g.y / kTileSize)] = now + 900000;
+                    blockTile((static_cast<uint64_t>(static_cast<uint32_t>(g.x / kTileSize)) << 32) |
+                                  static_cast<uint32_t>(g.y / kTileSize),
+                              now + 900000, "6 min at the goal, nothing came of it");
                 }
                 LOG("AutoAttack: 6 min at the quest's goal {},{} and nothing came of it: left 15 min",
                     static_cast<int>(qx / kTileSize), static_cast<int>(qy / kTileSize));
@@ -10290,12 +10362,13 @@ namespace
                             {
                                 const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(qx / kTileSize)) << 32) |
                                                      static_cast<uint32_t>(qy / kTileSize);
-                                g_travelBlocked[key] = now + 300000;
+                                blockTile(key, now + 300000, "another creature under a quest sign near");
                                 if (!g_questBook.empty())
                                 {
                                     const QuestGoal& bg = goalWalked();
-                                    g_travelBlocked[(static_cast<uint64_t>(static_cast<uint32_t>(bg.x / kTileSize)) << 32) |
-                                                    static_cast<uint32_t>(bg.y / kTileSize)] = now + 300000;
+                                    blockTile((static_cast<uint64_t>(static_cast<uint32_t>(bg.x / kTileSize)) << 32) |
+                                                  static_cast<uint32_t>(bg.y / kTileSize),
+                                              now + 300000, "another creature under a quest sign near");
                                 }
                                 LOG("AutoAttack: another creature under a quest sign near: the goal at tile {},{} left 5 min",
                                     static_cast<int>(qx / kTileSize), static_cast<int>(qy / kTileSize));
@@ -10521,7 +10594,7 @@ namespace
                 }
                 else if (now - s_lookSince > 360000)
                 {
-                    g_travelBlocked[lookKey] = now + 1800000;
+                    blockTile(lookKey, now + 1800000, "6 min around the goal, nothing met");
                     s_lookSince = 0;
                     LOG("AutoAttack: 6 min around the goal {},{} (quest {}) with neither a fight nor the journal moving: "
                         "left 30 min",
@@ -10722,14 +10795,16 @@ namespace
                 s_hemmed = 0;
                 if (g_questX || g_questY)
                 {
-                    g_travelBlocked[(static_cast<uint64_t>(static_cast<uint32_t>(g_questX / kTileSize)) << 32) |
-                                    static_cast<uint32_t>(g_questY / kTileSize)] = now + 600000;
+                    blockTile((static_cast<uint64_t>(static_cast<uint32_t>(g_questX / kTileSize)) << 32) |
+                                  static_cast<uint32_t>(g_questY / kTileSize),
+                              now + 600000, "hemmed in");
                 }
                 if (!g_questBook.empty())
                 {
                     const QuestGoal& g = goalWalked();
-                    g_travelBlocked[(static_cast<uint64_t>(static_cast<uint32_t>(g.x / kTileSize)) << 32) |
-                                    static_cast<uint32_t>(g.y / kTileSize)] = now + 600000;
+                    blockTile((static_cast<uint64_t>(static_cast<uint32_t>(g.x / kTileSize)) << 32) |
+                                  static_cast<uint32_t>(g.y / kTileSize),
+                              now + 600000, "hemmed in");
                 }
                 // Ground 12 tiles off, not by a door's landing (8 tries; A5 in cave 5.2 was sent to its way out).
                 int nx = 0, ny = 0;

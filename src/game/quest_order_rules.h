@@ -65,4 +65,57 @@ namespace QuestBook
         }
         return a.distance < b.distance;
     }
+
+    // Name of the first criterion that decides between a and b, in the same order as before(). "equal" means before()
+    // is false both ways. Telemetry only (the `goal change:` log line); if before() changes, change this too: the grid
+    // case of tests/quest_order_test.cpp checks the two agree.
+    inline const char* firstDifference(const Key& a, const Key& b, int forceQuest, int orderCount)
+    {
+        if (a.blocked != b.blocked)
+        {
+            return "blocked";
+        }
+        if (forceQuest > 0 && (a.number == forceQuest) != (b.number == forceQuest))
+        {
+            return "forced";
+        }
+        if (a.tier != b.tier)
+        {
+            return "tier";
+        }
+        const bool ak = a.kept && a.rank <= orderCount, bk = b.kept && b.rank <= orderCount;
+        if (ak != bk)
+        {
+            return "kept";
+        }
+        if (a.tier == 2 && a.minutesLeft != b.minutesLeft)
+        {
+            return "deadline";
+        }
+        if ((a.book >= 0) != (b.book >= 0))
+        {
+            return "book-taken";
+        }
+        if (a.book >= 0 && a.book != b.book)
+        {
+            return "book-order";
+        }
+        if (a.band != b.band)
+        {
+            return "band";
+        }
+        if (a.band && a.cost != b.cost)
+        {
+            return "cost";
+        }
+        if (a.rank != b.rank)
+        {
+            return "rank";
+        }
+        if (a.distance != b.distance)
+        {
+            return "distance";
+        }
+        return "equal";
+    }
 }

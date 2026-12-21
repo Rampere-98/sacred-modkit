@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace QuestBook;
@@ -154,6 +155,103 @@ int main()
         std::stable_sort(v.begin(), v.end(), [](const Key& a, const Key& b) { return lt(a, b); });
         CHECK(!v.empty() && !v.front().blocked);
         CHECK(v.back().blocked);
+    }
+    // 12. firstDifference names the criterion that decides, one case per criterion, in before()'s order.
+    {
+        auto why = [](const Key& a, const Key& b, int force = 0) {
+            return std::string(firstDifference(a, b, force, kCount));
+        };
+        Key a = mk(1, 5), b = mk(2, 5);
+        CHECK(why(a, a) == "equal");
+
+        b = a;
+        b.number = 2;
+        b.blocked = true;
+        CHECK(why(a, b) == "blocked");
+
+        b = a;
+        b.number = 2;
+        CHECK(why(a, b, 2) == "forced");
+
+        b = a;
+        b.number = 2;
+        b.tier = a.tier + 1;
+        CHECK(why(a, b) == "tier");
+
+        b = a;
+        b.number = 2;
+        b.kept = true;
+        CHECK(why(a, b) == "kept");
+        b.rank = kCount + 1;   // kept but past the list: not kept first, so the rank decides
+        CHECK(why(a, b) == "rank");
+
+        a = mk(1, 5);
+        b = a;
+        b.number = 2;
+        a.tier = b.tier = 2;
+        b.minutesLeft = a.minutesLeft + 3;
+        CHECK(why(a, b) == "deadline");
+        a.tier = b.tier = 1;   // the minutes count only in tier 2
+        CHECK(why(a, b) != "deadline");
+
+        a = mk(1, 5);
+        b = a;
+        b.number = 2;
+        a.book = 3;
+        b.book = -1;
+        CHECK(why(a, b) == "book-taken");
+        b.book = 4;
+        CHECK(why(a, b) == "book-order");
+
+        a = mk(1, 5);
+        b = a;
+        b.number = 2;
+        a.band = true;
+        b.band = false;
+        CHECK(why(a, b) == "band");
+        b.band = true;
+        b.cost = a.cost + 1;
+        CHECK(why(a, b) == "cost");
+
+        a = mk(1, 5);
+        b = mk(2, 6);
+        CHECK(why(a, b) == "rank");
+
+        b = a;
+        b.number = 2;
+        b.distance = a.distance + 1;
+        CHECK(why(a, b) == "distance");
+
+        // blocked wins over tier
+        b = a;
+        b.number = 2;
+        b.blocked = true;
+        b.tier = a.tier + 1;
+        CHECK(why(a, b) == "blocked");
+
+        // Symmetry, and agreement with before() over a grid: it decides either way exactly when the name is not "equal".
+        std::vector<Key> ks;
+        for (int i = 0; i < 60; ++i)
+        {
+            Key k = mk(i + 1, (i * 7) % 11 + (i % 9 == 0 ? kCount : 0));
+            k.blocked = i % 13 == 0;
+            k.tier = (i % 4) - 1;
+            k.kept = i % 5 == 0;
+            k.minutesLeft = (i * 5) % 7;
+            k.book = i % 3 == 0 ? -1 : (i * 11) % 8;
+            k.band = i % 2 == 0;
+            k.cost = (i * 31) % 17;
+            k.distance = (i * 13) % 29;
+            ks.push_back(k);
+        }
+        for (const Key& x : ks)
+        {
+            for (const Key& y : ks)
+            {
+                CHECK(why(x, y) == why(y, x));
+                CHECK((lt(x, y) || lt(y, x)) == (why(x, y) != "equal"));
+            }
+        }
     }
     if (g_failed)
     {
