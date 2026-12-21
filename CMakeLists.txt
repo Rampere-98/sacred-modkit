@@ -66,6 +66,7 @@ set(DDRAW_SOURCES
   src/game/map_cache.cpp
   src/game/sound_lock.cpp
   src/game/fast_math.cpp
+  src/game/save_zlib.cpp
   src/game/file_io_stats.cpp
   src/game/file_cache.cpp
   src/game/ground_quads.cpp

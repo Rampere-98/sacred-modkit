@@ -5,6 +5,7 @@
 #include "game/controller.h"
 #include "game/d3d_stats.h"
 #include "game/fast_math.h"
+#include "game/save_zlib.h"
 #include "game/file_cache.h"
 #include "game/file_io_stats.h"
 #include "game/sacred_addr.h"
@@ -36,6 +37,7 @@
 #include "net/tincat_shim.h"
 #include "net/udp_transport.h"
 #include "overlay/overlay.h"
+#include "config/agent.h"
 #include "config/debug.h"
 #include "log.h"
 #include "patch.h"
@@ -99,6 +101,7 @@ void Sacred::installHooks()
     MapMemory::preload();
     GroundMesh::install();     // its own transaction first: its renderTileRow hook runs inside Resolution's
     FastMath::install();
+    SaveZlib::install(Config::agent.saveZlibLevel);
     Patch::begin();
     FrameHooks::install();
     Resolution::install();

@@ -1,4 +1,5 @@
 #include "config.h"
+#include "config/agent.h"
 #include "config/auto_attack.h"
 #include "config/auto_potion.h"
 #include "config/controller.h"
@@ -210,6 +211,7 @@ void ConfigFile::load(const std::wstring& gameDir)
         t.retreat = readBool(ini, L"Tactics", L"Retreat", t.retreat);
         t.retreatPercent = std::clamp(readInt(ini, L"Tactics", L"RetreatPercent", t.retreatPercent), 5, 60);
     }
+    Config::agent.saveZlibLevel = std::clamp(readInt(ini, L"Agent", L"SaveZlibLevel", Config::agent.saveZlibLevel), 0, 9);
     Config::debug.d3dStats = readInt(ini, L"Debug", L"D3DStats", Config::debug.d3dStats) != 0;
     Config::debug.profiler = readInt(ini, L"Debug", L"Profiler", Config::debug.profiler) != 0;
     Config::debug.profilerIntervalUs = readInt(ini, L"Debug", L"ProfilerIntervalUs", Config::debug.profilerIntervalUs);

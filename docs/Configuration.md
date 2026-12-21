@@ -119,6 +119,7 @@ at once; "Guardar en SacredBild.ini" writes them to the ini. Esc or Home closes 
 | Debug | Profiler | 0 | Sampling profiler; writes `SacredBild-profile.txt` every 15 s. |
 | Debug | ProfilerIntervalUs | 500 | Sampling interval. |
 | Debug | UiTrace | 0 | Scroll Lock logs one UI frame's draws (`UiTrace:` lines: position, UI frame, calling game code) and popups set during the next 5 s. |
+| Agent | SaveZlibLevel | 0 | The zlib level of the game's save compressor: 0 = leave the game as it is (level 9), 1 to 9 = that level (a lower one freezes the screen less per save: about 2.9 s at 9, 0.5 s at 6, for a few percent more disk). The game loads the result as before. The patch is made only if the bytes in the exe are the expected ones; the log says `SaveZlib:` either way. |
 | Debug | CrashDump | 1 | Minidump next to the exe on a crash: 0 = off, 1 = stacks and the memory they point to (small), 2 = all memory (for the game's globals; hundreds of MB). |
 | Debug | SkinCheck | 0 | Compares Granny's CPU skinning of characters with per-vertex bone weights rebuilt from its meshes (`Skin check:` lines every 10 s): groundwork for skinning on the GPU. |
 | Debug | AnimationCheck | 0 | With `AnimationThreads`: every 2 s the controls are sampled on one thread and on the threads from the same state and compared (`Animation threads:` lines); a difference keeps the walk on one thread. |
