@@ -88,13 +88,21 @@ namespace
     constexpr int kPartialGain = 100;   // a partial trip only if its end is this much nearer the goal (tiles, larger axis)
     constexpr int kPartialAt = 6;       // the hero this near a partial trip's end: the trip is done, the old ways on
 
-    std::wstring netPath()
+    // The copy's own net (a SacredBild-red.txt in its folder, for testing a patched net on one copy) wins over the one the
+    // copies share in the folder above. `own` tells which was chosen, for the log.
+    std::wstring netPath(bool* own = nullptr)
     {
         wchar_t exe[MAX_PATH] = {};
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
         std::wstring p = exe;
         p = p.substr(0, p.find_last_of(L"\\/"));
-        return p.substr(0, p.find_last_of(L"\\/") + 1) + L"SacredBild-red.txt";
+        const std::wstring mine = p + L"\\SacredBild-red.txt";
+        const bool has = GetFileAttributesW(mine.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (own)
+        {
+            *own = has;
+        }
+        return has ? mine : p.substr(0, p.find_last_of(L"\\/") + 1) + L"SacredBild-red.txt";
     }
 
     int cheb(int ax, int ay, int bx, int by)
@@ -107,12 +115,14 @@ namespace
     {
         g_loaded = true;
         const DWORD t0 = GetTickCount();
-        FILE* f = _wfopen(netPath().c_str(), L"rb");
+        bool own = false;
+        FILE* f = _wfopen(netPath(&own).c_str(), L"rb");
         if (!f)
         {
             LOG("RouteNet: no net beside the copies (SacredBild-red.txt): far walks the old ways");
             return;
         }
+        LOG("RouteNet: reading {} net (SacredBild-red.txt)", own ? "this copy's own" : "the shared");
         std::string line;
         char buf[4096];
         size_t ways = 0;
