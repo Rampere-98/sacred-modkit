@@ -139,6 +139,54 @@ int main()
         CHECK(!keepsPark(w, w.until + 5));
     }
 
+    // 8. The far-approach kind (15022: three tries, the closest 26-38 tiles off, the net has nodes near): parked by
+    // approach, lifted by a new portal or another region, not by the map; never when it got within 25 tiles.
+    {
+        Evidence e;
+        e.netRead = true;
+        e.nodeGap = 10;            // the net reaches near it: not the first kind
+        e.mapKnownNear = true;
+        e.locks = 3;
+        e.portals = 0x2bf;
+        e.region = 44;
+        e.approach = 26;
+        CHECK(!unreachable(e) && farApproach(e));
+        State s;
+        const Verdict v = decide(e, s);
+        CHECK(v.park && v.byApproach && v.minutes == 60);
+        apply(s, v, 1000, e.portals, e.region);
+        CHECK(s.parked && s.byApproach && s.regionAtPark == 44);
+        CHECK(!decide(e, s).park);
+        CHECK(!lifted(s, e, 2000));                       // the map near the goal does not lift it
+        Evidence same = e;
+        same.region = 44;
+        CHECK(!lifted(s, same, 2000));
+        Evidence other = e;
+        other.region = 7;
+        CHECK(lifted(s, other, 2000));                    // the hero is in another region
+        Evidence portal = e;
+        portal.portals |= 1u << 14;
+        CHECK(lifted(s, portal, 2000));                   // a portal it had not
+        Evidence unknown = e;
+        unknown.region = -1;
+        CHECK(!lifted(s, unknown, 2000));                 // an unknown region says nothing
+        CHECK(lifted(s, e, s.until));                     // its time is over
+        Evidence closeIn = e;
+        closeIn.approach = kFarApproach;
+        CHECK(!farApproach(closeIn) && !decide(closeIn, State{}).park);
+        Evidence two = e;
+        two.locks = 2;
+        CHECK(!farApproach(two));
+        Evidence unk = e;
+        unk.approach = -1;
+        CHECK(!farApproach(unk));
+        // Both kinds at once is the net's kind (lifted by the map as before).
+        Evidence both = farGoal();
+        both.approach = 300;
+        State t;
+        CHECK(!decide(both, t).byApproach);
+    }
+
     if (g_failed)
     {
         std::printf("%d check(s) failed\n", g_failed);

@@ -234,6 +234,7 @@ namespace
     std::unordered_map<uint32_t, StorageSeen> g_storages;
     StorageSeen g_storage;
     std::atomic<int> g_destRegion{-1};
+    std::atomic<int> g_hereRegion{-1};  // the hero's own region now (NoNodeGoal's far-approach parks end on a change)
     std::atomic<bool> g_storageNear{false};
 
     void storageSeen(cObject* object)
@@ -4172,6 +4173,7 @@ namespace
             }
             NoNodeGoal::Evidence ev;
             ev.portals = portals;
+            ev.region = g_hereRegion.load();
             const bool timeOver = static_cast<int32_t>(static_cast<uint32_t>(now) - park.st.until) >= 0;
             int ox = 0, oy = 0;
             ev.mapKnownNear =
@@ -4182,6 +4184,7 @@ namespace
             }
             const char* why = timeOver                                  ? "its time is over"
                               : (portals & ~park.st.portalsAtPark) != 0 ? "a portal the hero had not is joined"
+                              : park.st.byApproach                      ? "the hero is in another region"
                                                                         : "the agent's map gained ground near it";
             NoNodeGoal::release(park.st);
             if (const auto held = g_travelBlocked.find(key);
@@ -8066,6 +8069,17 @@ namespace
                     ev.netRead = ev.nodeGap >= 0;
                     ev.locks = times;
                     ev.portals = Portals::joined();
+                    ev.region = g_hereRegion.load();
+                    // The closest the hero got to this goal over all its tries (t.best is this try's; the map is kept
+                    // by tile), for the far-approach park of NoNodeGoal (the analyst, 21-12, §11).
+                    static std::unordered_map<uint64_t, double> s_closest;
+                    double& closest = s_closest[key];
+                    const double triedAt = t.best / kTileSize;
+                    if (closest <= 0.0 || triedAt < closest)
+                    {
+                        closest = triedAt;
+                    }
+                    ev.approach = static_cast<int>(closest);
                     if (ev.netRead && ev.nodeGap > NoNodeGoal::kReach && times >= NoNodeGoal::kMinLocks)
                     {
                         int ox = 0, oy = 0;   // the map is searched only here: it is the dearest of the evidence
@@ -8078,12 +8092,24 @@ namespace
                         park.layer = layer;
                         park.tx = gtx;
                         park.ty = gty;
-                        NoNodeGoal::apply(park.st, verdict, static_cast<uint32_t>(now), ev.portals);
-                        blockTile(key, static_cast<DWORD>(park.st.until), "no node near it (parked)");
-                        LOG("AutoAttack: goal at tile {},{} parked {} min: no net node within {} tiles (nearest {}), no map "
-                            "ground near, no way found {} times (portals {:x}): let go if a portal is joined or the map "
-                            "grows",
-                            gtx, gty, verdict.minutes, NoNodeGoal::kReach, ev.nodeGap, times, ev.portals);
+                        NoNodeGoal::apply(park.st, verdict, static_cast<uint32_t>(now), ev.portals, ev.region);
+                        if (verdict.byApproach)
+                        {
+                            blockTile(key, static_cast<DWORD>(park.st.until), "never nearer than 25 tiles (parked)");
+                            LOG("AutoAttack: goal at tile {},{} parked {} min: no way found {} times and never nearer than "
+                                "{} tiles (closest {}; portals {:x}, region {}): let go if a portal is joined or the hero "
+                                "enters another region",
+                                gtx, gty, verdict.minutes, times, NoNodeGoal::kFarApproach, ev.approach, ev.portals,
+                                ev.region);
+                        }
+                        else
+                        {
+                            blockTile(key, static_cast<DWORD>(park.st.until), "no node near it (parked)");
+                            LOG("AutoAttack: goal at tile {},{} parked {} min: no net node within {} tiles (nearest {}), no map "
+                                "ground near, no way found {} times (portals {:x}): let go if a portal is joined or the map "
+                                "grows",
+                                gtx, gty, verdict.minutes, NoNodeGoal::kReach, ev.nodeGap, times, ev.portals);
+                        }
                     }
                 }
                 t = Travel{};
@@ -8823,6 +8849,7 @@ namespace
                                         static_cast<int>((goal ? g_questY : self->y) / kTileSize));
             // The next goal in another region: a town stop first (Gear: the merchant, then the storage chest).
             const int here = sectorRegion(world, static_cast<int>(self->x / kTileSize), static_cast<int>(self->y / kTileSize));
+            g_hereRegion = here;
             const int dest = g_destRegion.load();
             // Not while a quest's time runs (the quests study, 2026-11-23: A7 took 1202, «Hierbas curativas», 4320 game
             // min, then a town stop and four other quests first; failed at the deadline), unless the potions are low.
