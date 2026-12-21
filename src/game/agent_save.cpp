@@ -356,6 +356,61 @@ namespace
         }
     }
 
+    // The slot's file written since the close was asked: the save is done, not only sent (with little memory the save
+    // takes longer than the ~3 s of a healthy one).
+    bool slotWrittenSince(DWORD askedTick)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        if (!GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &info))
+        {
+            return false;
+        }
+        FILETIME nowFt{};
+        GetSystemTimeAsFileTime(&nowFt);
+        ULARGE_INTEGER written{}, current{};
+        written.LowPart = info.ftLastWriteTime.dwLowDateTime;
+        written.HighPart = info.ftLastWriteTime.dwHighDateTime;
+        current.LowPart = nowFt.dwLowDateTime;
+        current.HighPart = nowFt.dwHighDateTime;
+        if (current.QuadPart < written.QuadPart)
+        {
+            return true;    // a file stamped ahead of the clock: written just now
+        }
+        const ULONGLONG ageMs = (current.QuadPart - written.QuadPart) / 10000ull;   // 100 ns ticks
+        return ageMs < static_cast<ULONGLONG>(GetTickCount() - askedTick);
+    }
+
+    // The close for the address space is capped to one in 2 h, kept across closes (a fresh process that starts tight
+    // would otherwise be closed every ~31 min): the unix time of the last one, in a file beside the deaths'.
+    std::wstring memCloseFile()
+    {
+        return g_deathsPath.empty() ? std::wstring()
+                                    : g_deathsPath.substr(0, g_deathsPath.find_last_of(L"\\/") + 1) + L"SacredBild-memclose.txt";
+    }
+    bool memCloseRecent()
+    {
+        const std::wstring path = memCloseFile();
+        FILE* f = path.empty() ? nullptr : _wfopen(path.c_str(), L"r");
+        if (!f)
+        {
+            return false;
+        }
+        long long last = 0;
+        const bool read = std::fscanf(f, "%lld", &last) == 1;
+        std::fclose(f);
+        const long long now = static_cast<long long>(std::time(nullptr));
+        return read && now - last >= 0 && now - last < 7200;
+    }
+    void noteMemClose()
+    {
+        const std::wstring path = memCloseFile();
+        if (FILE* f = path.empty() ? nullptr : _wfopen(path.c_str(), L"w"))
+        {
+            std::fprintf(f, "%lld\n", static_cast<long long>(std::time(nullptr)));
+            std::fclose(f);
+        }
+    }
+
     // One reading of the free address space for MemWarn (after measureFreeSpace).
     void takeReading()
     {
@@ -716,11 +771,14 @@ void AgentSave::onFrame()
     // restartClean: the save was sent 10 s ago (it takes ~3 s): the map written here, in this thread, and the process
     // ends; ten minutes after it was asked with no save made (none could be: no calm, no space), it ends anyway.
     if (g_exitAfterSave &&
-        ((g_actionSave && g_actionAt && now - g_actionAt >= 10000 && static_cast<int>(g_actionAt - g_exitAskedAt) >= 0) ||
+        ((g_actionSave && g_actionAt && now - g_actionAt >= 10000 && static_cast<int>(g_actionAt - g_exitAskedAt) >= 0 &&
+          (slotWrittenSince(g_exitAskedAt) || now - g_actionAt >= 30000)) ||
          now - g_exitAskedAt >= 600000))
     {
+        const bool saved = g_actionSave && g_actionAt && static_cast<int>(g_actionAt - g_exitAskedAt) >= 0 && !g_saveWanted;
         MapMemory::save(now, 0);
-        LOG("AgentSave: the address space is getting tight: closed for the launcher to start it again");
+        LOG("AgentSave: the address space is getting tight: closed {} for the launcher to start it again",
+            saved ? "after the save" : "WITHOUT the save (none made in time)");
         ExitProcess(0);
     }
     // MemWarn: a reading every 5 min besides those of the saves and loads, and the decision.
@@ -751,7 +809,9 @@ void AgentSave::onFrame()
                 calm.alive = hero->health > 0;
                 calm.shopOrTalk = Gear::shopOpen() || *(reinterpret_cast<const uint8_t*>(hero) + 0xFC) == 0xA;
                 calm.worldChanging = worldChanging();
-                calm.sinceFightMs = AutoAttack::foughtWithin(MemWarn::kCalmFightMs) ? 0 : MemWarn::kCalmFightMs;
+                calm.sinceFightMs = AutoAttack::foughtWithin(5000)                    ? 0u
+                                    : AutoAttack::foughtWithin(MemWarn::kCalmFightMs) ? 5000u
+                                                                                      : MemWarn::kCalmFightMs;
                 calm.sinceActionMs = g_actionAt ? static_cast<uint32_t>(now - g_actionAt) : MemWarn::kCalmLoadMs;
                 if (MemWarn::closeNow(level, calm, static_cast<uint32_t>(now - g_startedAt),
                                       static_cast<uint32_t>(now - g_memWaitSince)))
@@ -1177,14 +1237,28 @@ void AgentSave::restartClean(const char* why)
         return;
     }
     const DWORD now = GetTickCount();
+    if (memCloseRecent())
+    {
+        // A fresh process that starts tight would be closed again and again: one close for memory in 2 h at most
+        // (load() still closes with MemGuard when a load in place would not fit).
+        static DWORD s_toldAt = 0;
+        if (!s_toldAt || now - s_toldAt > 600000)
+        {
+            s_toldAt = now ? now : 1;
+            LOG("AgentSave: {}: a close for memory less than 2 h ago: not again", why);
+        }
+        return;
+    }
     size_t largest = 0, total = 0;
     measureFreeSpace(largest, total);
+    noteMemClose();
     if ((largest >> 20) < 40)
     {
-        // A save would not fit (the game would crash building it): the last one, at most 15 min old, is the one loaded.
+        // A save would not fit (the game would crash building it): the last one is the one loaded.
         MapMemory::save(now, 0);
-        LOG("AgentSave: {}: {} MB free in one piece, too little to save: closed for the launcher to start it again", why,
-            largest >> 20);
+        LOG("AgentSave: {}: {} MB free in one piece, too little to save: closed WITHOUT a save for the launcher to start it "
+            "again, {} s since the last save",
+            why, largest >> 20, g_haveSaved ? (now - g_lastSaveAt) / 1000 : 0);
         ExitProcess(0);
     }
     g_exitAfterSave = true;
