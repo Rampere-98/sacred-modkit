@@ -9681,17 +9681,10 @@ namespace
                         static std::unordered_map<uint64_t, DWORD> s_triedWayOut;
                         static std::vector<LoopGuard::Use> s_wayUses;
                         const int htx = static_cast<int>(self->x / kTileSize), hty = static_cast<int>(self->y / kTileSize);
-                        // A leap of the hero since the last pass here is a way taken: the next try of a way out counts
-                        // as a new use even when it is the same one again (the reviewer, 2026-12-21: back in by
-                        // another path and out by the same way never counted).
-                        static int s_wayHx = 0, s_wayHy = 0;
-                        static bool s_wayLeapt = false;
-                        if (std::hypot(htx - s_wayHx, hty - s_wayHy) > 30.0)
-                        {
-                            s_wayLeapt = true;
-                        }
-                        s_wayHx = htx;
-                        s_wayHy = hty;
+                        // A way out headed for again after 30 s of not being so is a new use even when it is the same
+                        // one (the reviewer, 2026-12-21: out by A, back in by another path and out by A again never
+                        // counted; the hero's leap is not seen from here, this block runs only while shut in).
+                        static DWORD s_wayChosenAt = 0;
                         size_t gameWays = 0;
                         const std::vector<std::pair<int, int>> wayList = waysOutAround(layer, htx, hty, &gameWays);
                         for (size_t wi = 0; wi < wayList.size(); ++wi)
@@ -9806,10 +9799,11 @@ namespace
                                 continue;
                             }
                             static uint64_t toldWay = 0;
-                            if (wk != toldWay || s_wayLeapt)
+                            const bool wayAgain = now - s_wayChosenAt > 30000;
+                            s_wayChosenAt = now;
+                            if (wk != toldWay || wayAgain)
                             {
                                 toldWay = wk;
-                                s_wayLeapt = false;
                                 LoopGuard::note(s_wayUses, wcell, now);
                                 LOG("AutoAttack: shut in, the quest outside: trying the way out found at {},{}", ex, ey);
                             }

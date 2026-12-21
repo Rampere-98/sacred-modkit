@@ -285,7 +285,9 @@ namespace
         return ui && (reinterpret_cast<uint32_t(__fastcall*)(void*, void*, int)>(kCanSave)(ui, nullptr, 1) & 0xFF) != 0;
     }
 
-    void load(DWORD now, const char* why)
+    // freshProcess: the load at the copy's start, where closing frees nothing (the reviewer, 2026-12-21: a loop of
+    // restarts if a new process were tight already).
+    void load(DWORD now, const char* why, bool freshProcess = false)
     {
         // The free address space first: a load in place with it tight crashes the game (A4 and A5, 2026-12-18:
         // c0000005 at Sacred.exe+25b239 4-6 s after «stuck … loading», the largest piece 31 MB and under 111 MB after
@@ -307,8 +309,10 @@ namespace
                     break;
                 }
             }
-            if (MemGuard::tooTightToLoad(largest >> 20, total >> 20))
+            if (!freshProcess && MemGuard::tooTightToLoad(largest >> 20, total >> 20))
             {
+                // The map written first, in this thread (its own 15-min save would be lost with the process).
+                MapMemory::save(now, 0);
                 LOG("AgentSave: {}: free address space {} MB, the largest piece {} MB: too tight to load GAME{:02d} in "
                     "place, the game closes to be started again",
                     why, total >> 20, largest >> 20, g_slot);
@@ -613,7 +617,7 @@ void AgentSave::onFrame()
         g_loadedOnce = true;
         if (slotFileExists())
         {
-            load(now, "the copy's own game");
+            load(now, "the copy's own game", true);
             return;
         }
         LOG("AgentSave: no GAME{:02d} yet: this new game is the copy's", g_slot);
