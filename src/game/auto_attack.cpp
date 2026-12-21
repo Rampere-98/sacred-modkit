@@ -9216,12 +9216,34 @@ namespace
             // A quest that fails if left (tier 2) within 60 tiles, 3 potions or more and a square still free: the trip waits
             // (1302 «El Torneo», A4 2026-12-16: out of the arena for a merchant 178 tiles off, the deadline lost).
             bool tripWaits = false;
+            static DWORD s_tripWaitSince = 0;   // when the wait began (0: not waiting); it ends after TripGate::kMaxWaitMs
+            static bool s_tripWaitCapTold = false;
             if (!g_questBook.empty() && Gear::needsLongTrip())
             {
                 const QuestGoal& gate = goalWalked();
                 const double gateTiles =
                     std::hypot(static_cast<double>(gate.x - self->x), static_cast<double>(gate.y - self->y)) / kTileSize;
-                tripWaits = TripGate::longTripWaits(gate.tier, gateTiles, Gear::healingLeft(), Gear::packFullNow());
+                const bool wouldWait = TripGate::longTripWaits(gate.tier, gateTiles, Gear::healingLeft(), Gear::packFullNow());
+                if (!wouldWait)
+                {
+                    s_tripWaitSince = 0;
+                }
+                else if (s_tripWaitSince == 0)
+                {
+                    s_tripWaitSince = now ? now : 1;
+                }
+                tripWaits = wouldWait && TripGate::longTripWaits(gate.tier, gateTiles, Gear::healingLeft(),
+                                                                 Gear::packFullNow(), now - s_tripWaitSince);
+                if (wouldWait && !tripWaits && !s_tripWaitCapTold)
+                {
+                    s_tripWaitCapTold = true;
+                    LOG("AutoAttack: the long trip to a merchant waited {} min for quest {}: it goes now",
+                        TripGate::kMaxWaitMs / 60000, gate.number);
+                }
+                else if (!wouldWait)
+                {
+                    s_tripWaitCapTold = false;
+                }
                 static DWORD s_tripWaitTold = 0;
                 if (tripWaits && now - s_tripWaitTold > 300000)
                 {
@@ -9230,6 +9252,11 @@ namespace
                         "a square of the backpack still free",
                         gate.number, gate.tier, gateTiles, Gear::healingLeft());
                 }
+            }
+            else
+            {
+                s_tripWaitSince = 0;
+                s_tripWaitCapTold = false;
             }
             if (Gear::needsLongTrip() && !tripWaits)
             {

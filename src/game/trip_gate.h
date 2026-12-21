@@ -7,10 +7,16 @@
 // finished it in 2 min («¡Manuda carnicería!»).
 namespace TripGate
 {
+    // The longest the trip is put off in one go (review 21-12, T1): a tier 2 goal parked wrongly within 60 tiles must not
+    // hold the trip until the backpack is full.
+    inline constexpr unsigned kMaxWaitMs = 600000;
+
     // `questTier`: the goal's tier (2 = fails if left / done at once). `tilesToGoal`: the hero's distance to it.
     // `potions`: healing potions left. `packFullNow`: not even one more item fits (that one is urgent: loot is lost).
-    inline constexpr bool longTripWaits(int questTier, double tilesToGoal, int potions, bool packFullNow)
+    // `waitedMs`: how long the trip has been waiting already; at kMaxWaitMs it goes.
+    inline constexpr bool longTripWaits(int questTier, double tilesToGoal, int potions, bool packFullNow,
+                                        unsigned waitedMs = 0)
     {
-        return questTier >= 2 && tilesToGoal <= 60.0 && potions >= 3 && !packFullNow;
+        return questTier >= 2 && tilesToGoal <= 60.0 && potions >= 3 && !packFullNow && waitedMs < kMaxWaitMs;
     }
 } // namespace TripGate

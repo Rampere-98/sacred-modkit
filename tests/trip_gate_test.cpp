@@ -24,6 +24,12 @@ int main()
     CHECK(!longTripWaits(2, 400.0, 26, false));   // the quest is far: the shop on the way is fine
     CHECK(!longTripWaits(2, 7.0, 1, false));      // nearly out of potions
     CHECK(!longTripWaits(2, 7.0, 26, true));      // the pack is full right now
+    CHECK(longTripWaits(2, 60.0, 26, false));                                // the edge: 60 tiles still waits
+    CHECK(!longTripWaits(2, 60.01, 26, false));
+    CHECK(longTripWaits(2, 7.0, 3, false));                                  // 3 potions still wait
+    CHECK(!longTripWaits(2, 7.0, 2, false));
+    CHECK(longTripWaits(2, 7.0, 26, false, kMaxWaitMs - 1));                 // waiting, not over yet
+    CHECK(!longTripWaits(2, 7.0, 26, false, kMaxWaitMs));                    // 10 min: the trip goes
     if (g_failed)
     {
         std::printf("trip_gate_test: %d failed\n", g_failed);
