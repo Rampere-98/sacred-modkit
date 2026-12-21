@@ -4560,6 +4560,11 @@ namespace
             s_newGames = AgentSave::newGames();
             g_orderSkips.clear();
             g_caps.clear();
+            // And what the last hero gave up, failed and paid for (review 21-12, C3: they were left in memory).
+            g_givenUpQuests.clear();
+            g_failedNow.clear();
+            g_failedInSlot.clear();
+            g_paidFailures.clear();
             g_skipsRead = g_capsRead = true;    // the files are gone: nothing to read
             g_skipsDirty = g_capsDirty = false;
             LOG("AutoAttack: a new game: the quests skipped and the 45 min clocks of the last hero forgotten");
@@ -4718,15 +4723,15 @@ namespace
         k.untilDone = st.untilDone; // the hours, not the 45-min cap's «back after 3 quests done»
         k.dead = st.dead;
         g_skipsDirty = true;
+        // The park is the deadGoal's own clock: a count of 2 or more from earlier skips would hold the goal after its
+        // `until` for good (orderSkipped, until the level or the journal changes); capped at 1 it comes back when the
+        // hours are over (review 21-12, C2; before the first time's return too). The dead count keeps the line in the file.
+        k.count = std::min(k.count, 1);
         if (r.kind == DeadGoal::Kind::First)
         {
             LOG("AutoAttack: quest order: {}: its goal came to nothing (time 1)", number);
             return;
         }
-        // The park is the deadGoal's own clock: a count of 2 or more from earlier skips would hold the goal after its
-        // `until` for good (orderSkipped, until the level or the journal changes); capped at 1 it comes back when the
-        // hours are over (review 21-12, C2). The dead count keeps the line in the file.
-        k.count = std::min(k.count, 1);
         LOG("AutoAttack: quest order: {}: its goal came to nothing (time {}): after the whole list for {} h", number, k.dead,
             r.hours);
     }
@@ -5337,6 +5342,13 @@ namespace
             uint32_t objective = 0;
         };
         static std::unordered_map<int32_t, Clock> s_clocks;
+        // A new game in this process: the last hero's clocks are not the new one's (review 21-12, C3).
+        static unsigned s_clocksGames = AgentSave::newGames();
+        if (s_clocksGames != AgentSave::newGames())
+        {
+            s_clocksGames = AgentSave::newGames();
+            s_clocks.clear();
+        }
         const OrderPick& p = g_orderPick;
         // A goal on the way gone to now: the order's clock waits (its 30 s gap drops the detour's time).
         if (p.number <= 0 || p.kind == GoalKind::Giver || g_detouring)
@@ -5735,6 +5747,15 @@ namespace
             static DWORD s_valuesAt = 0;
             static std::vector<int32_t> s_visited;
             static bool s_visitedRead = false;
+            // A new game in this process: the givers the last hero came to are new again (the file is deleted by
+            // AgentSave; the list in memory was left: review 21-12, C3).
+            static unsigned s_visitedGames = AgentSave::newGames();
+            if (s_visitedGames != AgentSave::newGames())
+            {
+                s_visitedGames = AgentSave::newGames();
+                s_visited.clear();
+                s_visitedRead = true;
+            }
             if (!s_visitedRead)
             {
                 s_visitedRead = true;
@@ -11848,7 +11869,7 @@ namespace
                 if (waitMs < LookWait::kMaxMs && !s_waitLogged)
                 {
                     s_waitLogged = true;
-                    LOG("AutoAttack: look wait over: quiet after {} s", waitMs / 1000);
+                    LOG("AutoAttack: look wait over: quiet after {} s (signs={})", waitMs / 1000, g_signsNear);
                 }
             }
             // By the journal's text, or by the quest's number (docs/QUESTS.md's table, the «matar» rows: the text's

@@ -688,6 +688,9 @@ bool AgentSave::worldChanging()
 
 bool AgentSave::newGameFromMenu(int gameClass)
 {
+    // Counted with the files' deletion, not after the guards below: on the menu's clicks path the files went and what
+    // AutoAttack keeps in memory stayed (review 21-12).
+    ++g_newGames;
     // A new game: the givers come to in the last one are new again (AutoAttack's SacredBild-givers.txt).
     if (!g_deathsPath.empty())
     {
@@ -734,7 +737,6 @@ bool AgentSave::newGameFromMenu(int gameClass)
         return false;
     }
     g_newClass = gameClass;
-    ++g_newGames;
     Inject::call(&beginNewGame, nullptr);
     return true;
 }
