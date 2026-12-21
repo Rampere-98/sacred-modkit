@@ -15,6 +15,7 @@
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
 #include "game/portal_join.h"
+#include "game/script_goals.h"
 #include "game/quest_fetch.h"
 #include "game/quest_order_rules.h"
 #include "game/skip_line.h"
@@ -4078,6 +4079,29 @@ namespace
     constexpr int32_t kQuestClosers[][4] = {
 #include "game/quest_closers.inc"
     };
+    // Where each quest's script puts its target, captive or spawn (quest_script_pos.inc, from DefPos.bin; no layer, so
+    // used on layer 0 only): {quest, tile x, tile y, script name}. ScriptGoals::nextSpot: when the journal's centre holds
+    // nothing, the nearest spot of the script within 60 tiles of it, not visited yet.
+    struct ScriptSpotRow
+    {
+        int quest, x, y;
+        const char* name;
+    };
+    constexpr ScriptSpotRow kScriptSpotRows[] = {
+#include "game/quest_script_pos.inc"
+    };
+    const std::vector<ScriptGoals::Spot>& scriptSpots()
+    {
+        static const std::vector<ScriptGoals::Spot> s_spots = [] {
+            std::vector<ScriptGoals::Spot> v;
+            for (const ScriptSpotRow& r : kScriptSpotRows)
+            {
+                v.push_back({r.quest, r.x, r.y});
+            }
+            return v;
+        }();
+        return s_spots;
+    }
     std::unordered_map<int32_t, CloserFallback::State> g_closerState;       // by quest number
     std::unordered_map<int32_t, int> g_closerAt;                            // quest -> its closer being gone to, -1 the compass
     std::unordered_map<int32_t, std::pair<int32_t, int32_t>> g_closerCompass;   // quest -> the compass tile of the journal
@@ -4634,11 +4658,37 @@ namespace
     // «staying in» within 30 min is a goal that came to nothing, so the quest takes the 1, 2, 4, 12, 24 h steps like
     // 31 and 15016. The first one tells what lies within 5 tiles of the goal (R reachable, w walkable but not reached,
     // # not walkable, ? unknown; rows from north to south), to close the cause.
-    void stayingInGoal(int32_t number, int layer, int gtx, int gty, DWORD now)
+    void stayingInGoal(int32_t number, int layer, int gtx, int gty, DWORD now, int htx, int hty)
     {
         if (number != 1113)
         {
             return;
+        }
+        // Diagnostic only (the analyst, 21-12, §18: the pocket is on layer 2, the goal's niche on layer 1, 2 tiles from the
+        // stair at 1757,1939; whether stepping on it changes the hero's layer is not known): the hero's layer the first
+        // time it stands within 3 tiles of the stair in each stay, and each change of layer after.
+        {
+            static DWORD s_stairLastAt = 0;
+            static bool s_stairTold = false;
+            static int s_prevLayer = -1;
+            if (!s_stairLastAt || now - s_stairLastAt > 10000)
+            {
+                s_stairTold = false;
+                s_prevLayer = -1;
+            }
+            s_stairLastAt = now ? now : 1;
+            if (s_prevLayer >= 0 && s_prevLayer != layer)
+            {
+                LOG("AutoAttack: quest 1113: the hero's layer changed {} -> {} at {},{}", s_prevLayer, layer, htx, hty);
+            }
+            s_prevLayer = layer;
+            if (!s_stairTold && std::hypot(static_cast<double>(htx - 1757), static_cast<double>(hty - 1939)) <= 3.0)
+            {
+                s_stairTold = true;
+                LOG("AutoAttack: quest 1113: the hero at {},{} on layer {}, {:.0f} tiles from the stair 1757,1939 (the goal "
+                    "{},{})",
+                    htx, hty, layer, std::hypot(static_cast<double>(htx - 1757), static_cast<double>(hty - 1939)), gtx, gty);
+            }
         }
         // Called on each pass spent inside the pocket: an «episode» is a stay, begun after 10 s with no call (the hero
         // went off to another goal and came back); the second one within 30 min is the goal coming to nothing, once.
@@ -10589,7 +10639,8 @@ namespace
                         }
                         if (!g_questBook.empty())
                         {
-                            stayingInGoal(goalWalked().number, layer, gtx, gty, now);
+                            stayingInGoal(goalWalked().number, layer, gtx, gty, now, static_cast<int>(self->x / kTileSize),
+                                          static_cast<int>(self->y / kTileSize));
                         }
                     }
                     if (!goalInPocket && Whereabouts::reachable(gtx, gty) != 1 &&
@@ -10927,6 +10978,62 @@ namespace
                     const uint64_t pinKey = (static_cast<uint64_t>(static_cast<uint32_t>(nx)) << 32) | static_cast<uint32_t>(ny);
                     const Whereabouts::Area& where = Whereabouts::area();
                     bool yard = false;
+                    // The script's own spots (ScriptGoals; layer 0 only, this block's): where the journal's centre holds
+                    // nothing, the hero goes to the nearest spot of the quest's script, at most kMaxSpotsPerVisit in a
+                    // visit (a visit ends with another quest or 30 min with no spot), each given 2 min to be reached and
+                    // then 45 s of the usual play around it.
+                    constexpr int kMaxSpotsPerVisit = 4;
+                    static std::vector<ScriptGoals::Spot> s_spotsDone;
+                    static int32_t s_spotQuest = 0;
+                    static int s_spotsThisVisit = 0;
+                    static DWORD s_spotUntil = 0, s_spotHoldUntil = 0, s_spotVisitAt = 0;
+                    static int s_spotX = 0, s_spotY = 0;
+                    const int32_t spotQuest = g_questBook.empty() ? 0 : goalWalked().number;
+                    if (spotQuest != s_spotQuest || (s_spotVisitAt && now - s_spotVisitAt > 1800000))
+                    {
+                        s_spotsDone.clear();
+                        s_spotQuest = spotQuest;
+                        s_spotsThisVisit = 0;
+                        s_spotUntil = s_spotHoldUntil = s_spotVisitAt = 0;
+                    }
+                    bool atSpot = false;
+                    if (s_spotUntil && static_cast<int>(s_spotUntil - now) > 0)
+                    {
+                        int sx = s_spotX, sy = s_spotY;
+                        if (Whereabouts::reachable(s_spotX, s_spotY) != -1)
+                        {
+                            Whereabouts::nearestReachable(s_spotX, s_spotY, sx, sy);
+                        }
+                        const int32_t swx = static_cast<int32_t>((sx + 0.5) * kTileSize);
+                        const int32_t swy = static_cast<int32_t>((sy + 0.5) * kTileSize);
+                        if (std::hypot(static_cast<double>(swx - self->x), static_cast<double>(swy - self->y)) > 3.0 * kTileSize)
+                        {
+                            g_homeX = swx;
+                            g_homeY = swy;
+                            if (!ClickWalk::routing() && now - g_questAskAt > 4000)
+                            {
+                                g_questAskAt = now;
+                                ClickWalk::walkTo(swx, swy, false);
+                            }
+                            MapMemory::setRoute(true, swx, swy);
+                            g_roamAt = 0;
+                            return;
+                        }
+                        LOG("AutoAttack: at the script's spot {},{} of quest {}", s_spotX, s_spotY, spotQuest);
+                        s_spotUntil = 0;
+                        s_spotHoldUntil = now + 45000;
+                    }
+                    else if (s_spotUntil)
+                    {
+                        LOG("AutoAttack: the script's spot {},{} of quest {} not reached in 2 min: left", s_spotX, s_spotY, spotQuest);
+                        s_spotUntil = 0;
+                    }
+                    if (s_spotHoldUntil && static_cast<int>(s_spotHoldUntil - now) > 0)
+                    {
+                        atSpot = true;
+                        g_homeX = static_cast<int32_t>((s_spotX + 0.5) * kTileSize);
+                        g_homeY = static_cast<int32_t>((s_spotY + 0.5) * kTileSize);
+                    }
                     if (pinKey != s_pinKey || !where.shutIn)
                     {
                         s_pinKey = pinKey;
@@ -10946,9 +11053,28 @@ namespace
                     }
                     else if (s_pinSince && now - s_pinSince > 10000)
                     {
-                        LOG("AutoAttack: at {},{} by the quest's centre and nothing: 60 s across the shut-in ground", nx, ny);
-                        s_yardUntil = now + 60000;
-                        yard = true;
+                        ScriptGoals::Spot spot{};
+                        if (spotQuest > 0 && s_spotsThisVisit < kMaxSpotsPerVisit && !atSpot &&
+                            ScriptGoals::nextSpot(scriptSpots(), spotQuest, gtx, gty, static_cast<int>(self->x / kTileSize),
+                                                  static_cast<int>(self->y / kTileSize), s_spotsDone, 8.0, 60.0, &spot))
+                        {
+                            ++s_spotsThisVisit;
+                            s_spotsDone.push_back(spot);
+                            s_spotX = spot.x;
+                            s_spotY = spot.y;
+                            s_spotUntil = now + 120000;
+                            s_spotVisitAt = now ? now : 1;
+                            s_pinSince = 0;
+                            LOG("AutoAttack: at {},{} by the quest's centre and nothing: to the script's spot {},{} (quest {}, "
+                                "spot {} of at most {})",
+                                nx, ny, spot.x, spot.y, spotQuest, s_spotsThisVisit, kMaxSpotsPerVisit);
+                        }
+                        else if (!atSpot)
+                        {
+                            LOG("AutoAttack: at {},{} by the quest's centre and nothing: 60 s across the shut-in ground", nx, ny);
+                            s_yardUntil = now + 60000;
+                            yard = true;
+                        }
                     }
                     int mx = 0, my = 0;
                     if (yard && Whereabouts::nearestReachable((where.minX + where.maxX) / 2, (where.minY + where.maxY) / 2, mx, my))
@@ -10969,7 +11095,13 @@ namespace
                             return;
                         }
                     }
-                    if (!yard && !chestNear && wd > 0.6 * kTileSize && !approachStalled(wx, wy, wd, now))
+                    if (atSpot)
+                    {
+                        s_pinSince = 0;     // at the script's spot: the shut-in timer of the centre starts again afterwards
+                        s_yardUntil = 0;
+                        yard = false;
+                    }
+                    if (!yard && !atSpot && !chestNear && wd > 0.6 * kTileSize && !approachStalled(wx, wy, wd, now))
                     {
                         static uint64_t toldCentre = 0;
                         const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(nx)) << 32) | static_cast<uint32_t>(ny);
@@ -11297,6 +11429,44 @@ namespace
                                 who, *reinterpret_cast<const uint32_t*>(nb + kSide), *reinterpret_cast<const uint32_t*>(nb + 0x245),
                                 *reinterpret_cast<const uint32_t*>(nb + 0x14), *reinterpret_cast<const uint32_t*>(nb + 0x200),
                                 *reinterpret_cast<const int32_t*>(nb + 0x4D8), *(reinterpret_cast<const uint8_t*>(self) + 0xFC));
+                            // The shut barriers about it, once for each creature (the analyst, 21-12, §19/§24: 1405's captives
+                            // have flags 4088000/0 where the quests' talkers have 480000/8000000, and the scripted cells may
+                            // be shut barriers near them): what the map says within 12 tiles, nothing changed.
+                            {
+                                static std::unordered_set<uint32_t> s_barrierTold;
+                                if (s_barrierTold.insert(who).second)
+                                {
+                                    const int layerNow = *(reinterpret_cast<const uint8_t*>(self) + 0x24);
+                                    const int ctx = static_cast<int>(npc->x / kTileSize), cty = static_cast<int>(npc->y / kTileSize);
+                                    int shut = 0, open = 0, nearestX = 0, nearestY = 0;
+                                    double nearest = 1e9;
+                                    for (int y = cty - 12; y <= cty + 12; ++y)
+                                    {
+                                        for (int x = ctx - 12; x <= ctx + 12; ++x)
+                                        {
+                                            const int kind = ClickWalk::tileKind(layerNow, x, y, true) & 0xF;
+                                            if (kind == static_cast<int>(ClickWalk::TileKind::BarrierShut))
+                                            {
+                                                ++shut;
+                                                const double d = std::hypot(static_cast<double>(x - ctx), static_cast<double>(y - cty));
+                                                if (d < nearest)
+                                                {
+                                                    nearest = d;
+                                                    nearestX = x;
+                                                    nearestY = y;
+                                                }
+                                            }
+                                            else if (kind == static_cast<int>(ClickWalk::TileKind::BarrierOpen))
+                                            {
+                                                ++open;
+                                            }
+                                        }
+                                    }
+                                    LOG("AutoAttack: quest creature {:x} at {},{}: {} shut barrier tiles within 12 tiles (nearest {},{}), "
+                                        "{} open",
+                                        who, ctx, cty, shut, shut ? nearestX : 0, shut ? nearestY : 0, open);
+                                }
+                            }
                             bool otherSign = false;
                             for (const Sign& sign : g_signs)
                             {
