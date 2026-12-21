@@ -2177,6 +2177,14 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
     {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     }
+    // The houses' landings to keep off, asked while the thread is still at the game's priority and before the map's lock
+    // (RouteNet reads its files under its own lock; at the lowest priority that wait held up the game's thread: review
+    // D2). RouteNet's doorStep reads the game's memory, so only its net is read here, any thread.
+    std::vector<std::pair<int, int>> avoid;
+    if (avoidDoors && layer == 0)
+    {
+        RouteNet::landingsToAvoid(toX, toY, x0 - 2, y0 - 2, x0 + w + 1, y0 + h + 1, avoid);
+    }
     std::unique_lock lock(g_lock);
     const DWORD lockedAt = GetTickCount();
     timing.locked = lockedAt;
@@ -2354,14 +2362,13 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
     }
     if (avoidDoors && layer == 0)
     {
-        // The doors of the houses that are not the goal's: the landing's own tile and its neighbours within 2 are shut
-        // (RouteNet's doorStep reads the game's memory, so it is not asked from this thread; the step tile of a door
-        // lies within 2 of its landing: 1166,3120 for 1168,3120). Kept open within 1 of either end, so the walk can
-        // start and end beside one.
-        std::vector<std::pair<int, int>> avoid;
-        RouteNet::landingsToAvoid(toX, toY, x0 - 2, y0 - 2, x0 + w + 1, y0 + h + 1, avoid);
+        // The doors of the houses that are not the goal's (`avoid`, asked above): the landing's own tile is shut and the
+        // 5x5 around it is dear (60), not a wall, so a lane 5 wide stays crossable and only the door itself is barred
+        // (review D1; the step tile of a door lies within 2 of its landing: 1166,3120 for 1168,3120). Kept open within
+        // 1 of either end, so the walk can start and end beside one.
         for (const auto& [lx, ly] : avoid)
         {
+            bool changed = false;
             for (int oy = -2; oy <= 2; ++oy)
             {
                 for (int ox = -2; ox <= 2; ++ox)
@@ -2374,13 +2381,28 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
                         uint8_t& v = step[static_cast<size_t>(ay - y0) * w + (ax - x0)];
                         if (v)
                         {
-                            v = 0;
+                            v = (ox == 0 && oy == 0) ? 0 : std::max<uint8_t>(v, 60);
+                            changed = true;
                             if (avoided)
                             {
                                 *avoided = true;
                             }
                         }
                     }
+                }
+            }
+            // Once a landing for the whole run (routes are asked all the time): the way kept off a door is on record.
+            if (changed)
+            {
+                static std::mutex s_toldLock;
+                static std::unordered_set<uint64_t> s_told;
+                const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(lx)) << 32) | static_cast<uint32_t>(ly);
+                const std::lock_guard told(s_toldLock);
+                if (s_told.size() < 300 && s_told.insert(key).second)
+                {
+                    LOG("MapMemory: route {},{} to {},{} keeps off the door of the house landing at {},{} (its tile shut, "
+                        "the 5x5 around it dear)",
+                        fromX, fromY, toX, toY, lx, ly);
                 }
             }
         }
