@@ -4504,8 +4504,24 @@ namespace
             std::fclose(f);
         }
     }
+    // A new game begun from the menu in this process (AgentSave deletes the files): what is kept in memory goes too, or
+    // the next hero would write the last one's parks and clocks back (review 21-12, C3).
+    void forgetOnNewGame()
+    {
+        static unsigned s_newGames = AgentSave::newGames();
+        if (s_newGames != AgentSave::newGames())
+        {
+            s_newGames = AgentSave::newGames();
+            g_orderSkips.clear();
+            g_caps.clear();
+            g_skipsRead = g_capsRead = true;    // the files are gone: nothing to read
+            g_skipsDirty = g_capsDirty = false;
+            LOG("AutoAttack: a new game: the quests skipped and the 45 min clocks of the last hero forgotten");
+        }
+    }
     bool orderSkipped(int32_t number, DWORD now)
     {
+        forgetOnNewGame();
         if (!g_skipsRead)
         {
             readSkips(now);
@@ -4554,6 +4570,7 @@ namespace
         {
             g_followedGoal = 0;
         }
+        forgetOnNewGame();
         if (!g_skipsRead)
         {
             readSkips(now);
@@ -4622,6 +4639,13 @@ namespace
             return;
         }
         static std::unordered_map<int32_t, DWORD> s_lastAt;
+        // The debounce belongs to one game: a load starts it again (review 21-12, C4).
+        static unsigned s_lastGeneration = AgentSave::generation();
+        if (s_lastGeneration != AgentSave::generation())
+        {
+            s_lastGeneration = AgentSave::generation();
+            s_lastAt.clear();
+        }
         std::optional<uint32_t> lastAt;
         if (const auto it = s_lastAt.find(number); it != s_lastAt.end())
         {
@@ -4632,6 +4656,7 @@ namespace
             return; // same stretch: nothing is counted nor stamped
         }
         s_lastAt[number] = now;
+        forgetOnNewGame();
         if (!g_skipsRead)
         {
             readSkips(now);
@@ -4652,6 +4677,10 @@ namespace
             LOG("AutoAttack: quest order: {}: its goal came to nothing (time 1)", number);
             return;
         }
+        // The park is the deadGoal's own clock: a count of 2 or more from earlier skips would hold the goal after its
+        // `until` for good (orderSkipped, until the level or the journal changes); capped at 1 it comes back when the
+        // hours are over (review 21-12, C2). The dead count keeps the line in the file.
+        k.count = std::min(k.count, 1);
         LOG("AutoAttack: quest order: {}: its goal came to nothing (time {}): after the whole list for {} h", number, k.dead,
             r.hours);
     }
@@ -6177,6 +6206,7 @@ namespace
         // SacredBild-caps.txt; at 45 min it is set aside until 3 other quests are done or for 2 h.
         if (g.number > 0 && g.kind != GoalKind::Giver && g_journalSeen)
         {
+            forgetOnNewGame();
             if (!g_capsRead)
             {
                 readCaps(now);
@@ -11795,7 +11825,8 @@ namespace
                                      std::max(looked.radius, 30.0 * kTileSize);
                 if (lookFar || lookKey != s_lookKey || !s_lookSince ||
                     (g_lastTargetAt && static_cast<int>(g_lastTargetAt - s_lookSince) > 0) ||
-                    (g_questsDoneAt && static_cast<int>(g_questsDoneAt - s_lookSince) > 0))
+                    (g_questsDoneAt && static_cast<int>(g_questsDoneAt - s_lookSince) > 0) ||
+                    (g_talkAt && static_cast<int>(g_talkAt - s_lookSince) > 0))     // a talk too (review 21-12, B.1)
                 {
                     s_lookKey = lookKey;
                     s_lookSince = now;
