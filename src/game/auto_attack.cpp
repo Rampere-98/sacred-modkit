@@ -4405,7 +4405,7 @@ namespace
             readSkips(now);
         }
         OrderSkip& k = g_orderSkips[number];
-        DeadGoal::State st{k.until, k.untilDone, k.dead};
+        DeadGoal::State st{static_cast<uint32_t>(k.until), k.untilDone, k.dead};
         const DWORD parkedUntil = k.until;
         const DeadGoal::Result r = DeadGoal::decide(number, now, lastAt, st);
         // Never shorten a park already longer (OrderPark's 6 h and 24 h).
