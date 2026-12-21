@@ -16,6 +16,7 @@
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
 #include "game/portal_join.h"
+#include "game/script_foes.h"
 #include "game/script_goals.h"
 #include "game/quest_fetch.h"
 #include "game/quest_order_rules.h"
@@ -457,6 +458,14 @@ namespace
     // the wolves' leader of R01NQ01, Gnarf of DQ_15011: the hero stood 2 tiles from the goal and fought only what
     // struck first; 1 of 8, 2 of 6 and 2 of 6 copies had them done, 2026-11-13).
     DWORD g_questSeekUntil = 0;
+    // Never shortens a seek already running (review 21-12, C6: 30 s of one rule were cut to 8 s by another).
+    void seekUntil(DWORD until)
+    {
+        if (!g_questSeekUntil || static_cast<int>(until - g_questSeekUntil) > 0)
+        {
+            g_questSeekUntil = until;
+        }
+    }
     constexpr double kLootMaxTiles = 60.0;
     // On a trip (a quest's goal, a merchant) the focus is the trip (the player, 2026-11-10: «si pretende hacer quest el
     // foco no es batallar necesariamente»): only loot at hand is taken on the way.
@@ -4092,6 +4101,23 @@ namespace
     constexpr ScriptSpotRow kScriptSpotRows[] = {
 #include "game/quest_script_pos.inc"
     };
+    // The rows whose NAME says the script puts enemies there (ScriptFoes), none of an Underworld quest (the table holds
+    // no row of region 51 and over; CampaignScope guards a number added later).
+    const std::vector<ScriptFoes::Spot>& scriptFoeSpots()
+    {
+        static const std::vector<ScriptFoes::Spot> s_foeSpots = [] {
+            std::vector<ScriptFoes::Spot> v;
+            for (const ScriptSpotRow& r : kScriptSpotRows)
+            {
+                if (ScriptFoes::isFoeSpotName(r.name) && !CampaignScope::underworldQuest(r.quest))
+                {
+                    v.push_back({r.quest, r.x, r.y, r.name});
+                }
+            }
+            return v;
+        }();
+        return s_foeSpots;
+    }
     const std::vector<ScriptGoals::Spot>& scriptSpots()
     {
         static const std::vector<ScriptGoals::Spot> s_spots = [] {
@@ -11496,7 +11522,7 @@ namespace
                         ++s_redirs;
                         g_talkTries = 0;
                         g_talkAt = now;
-                        g_questSeekUntil = now + 30000;
+                        seekUntil(now + 30000);
                         attack(nearFoe->id);
                     }
                     else if (++g_talkTries > 6)
@@ -11806,7 +11832,47 @@ namespace
                 {
                     LOG("AutoAttack: the quest asks for a kill: the fights around its goal are sought");
                 }
-                g_questSeekUntil = now + 8000;
+                seekUntil(now + 8000);
+            }
+            else if (layer == 0 && !g_questBook.empty() && goalWalked().kind == GoalKind::Journal && !g_aggroFoes.empty())
+            {
+                // The script's foes are the quest's (docs/propuestas/misiones-que-no-avanzan.md §30): near their spots the
+                // fights are sought whatever the journal's text says. Only the seek is switched on: the target code's own
+                // filters decide (60 % of health, the forecast, no healing potion, unreachable), nothing is attacked from
+                // here. Not with an escort or a deadline running; a boss's spot also needs the forecast not against.
+                const QuestGoal& scripted = goalWalked();
+                const bool escorting = std::any_of(g_questBook.begin(), g_questBook.end(),
+                                                   [](const QuestGoal& q) { return q.tier >= 2; }) ||
+                                       (g_escortWantType && g_escortSeen.id && now - g_escortSeen.at < 60000);
+                const std::vector<ScriptFoes::Spot>& foeSpots = scriptFoeSpots();
+                const int heroTx = static_cast<int>(self->x / kTileSize), heroTy = static_cast<int>(self->y / kTileSize);
+                const int spot = escorting ? -1 : ScriptFoes::seekSpot(scripted.number, heroTx, heroTy, foeSpots);
+                if (spot >= 0)
+                {
+                    const ScriptFoes::Spot& sp = foeSpots[static_cast<size_t>(spot)];
+                    const CombatLearn::Forecast& fc = CombatLearn::forecast();
+                    const bool boss = ScriptFoes::containsNoCase(sp.name, "boss");
+                    const bool against = boss && ((fc.foes > 0 && fc.win < 0.5f) || Gear::healingLeft() == 0);
+                    std::vector<std::pair<int, int>> foeTiles;
+                    for (const AggroFoe& f : g_aggroFoes)
+                    {
+                        foeTiles.emplace_back(static_cast<int>(f.x / kTileSize), static_cast<int>(f.y / kTileSize));
+                    }
+                    if (!against && ScriptFoes::pickFoe(scripted.number, foeSpots, foeTiles, heroTx, heroTy) >= 0)
+                    {
+                        seekUntil(now + 8000);
+                        static std::unordered_map<uint64_t, DWORD> s_toldSite;
+                        const uint64_t siteKey = (static_cast<uint64_t>(static_cast<uint32_t>(scripted.number)) << 32) |
+                                                 static_cast<uint32_t>(spot);
+                        DWORD& toldAt = s_toldSite[siteKey];
+                        if (!toldAt || now - toldAt > 600000)   // once a site and visit (a new visit: 10 min on)
+                        {
+                            toldAt = now ? now : 1;
+                            LOG("AutoAttack: quest {}: the script puts enemies at {},{} ({}): the fights around it are sought",
+                                scripted.number, sp.x, sp.y, sp.name);
+                        }
+                    }
+                }
             }
             // A goal that is never met (docs/Estudio-mejoras.md P1: A5 two hours around 3468,2753, 590 «going to
             // look», 40 experience an hour; the stuck guard saw the hero moving): 6 min around one goal with neither
