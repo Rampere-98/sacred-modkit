@@ -6,6 +6,7 @@
 #include "game/dead_goal.h"
 #include "game/escort_search.h"
 #include "game/goal_hold.h"
+#include "game/horse_jam.h"
 #include "game/loop_guard.h"
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
@@ -12133,6 +12134,33 @@ static void watchStuck(DWORD now, const cCreature* self)
             AgentSave::reloadStuck();
         }
     }
+    // HorseJam: the dismount being judged, and the spots where a dismount freed nothing (tiles, this process). Judged
+    // before the return below, which eats the passes in which the hero moves, the very ones that count as «freed».
+    struct HorseSpot
+    {
+        int32_t x, y;
+    };
+    static DWORD s_dismountAt = 0;
+    static int32_t s_dismountX = 0, s_dismountY = 0;
+    static std::vector<HorseSpot> s_horseFailed;
+    const int32_t tileX = static_cast<int32_t>(self->x / kTileSize), tileY = static_cast<int32_t>(self->y / kTileSize);
+    if (s_dismountAt)
+    {
+        const int movedTiles =
+            static_cast<int>(std::hypot(static_cast<double>(tileX - s_dismountX), static_cast<double>(tileY - s_dismountY)));
+        const HorseJam::Outcome outcome = HorseJam::judge(movedTiles, static_cast<uint32_t>(now - s_dismountAt));
+        if (outcome != HorseJam::Outcome::Pending)
+        {
+            if (outcome == HorseJam::Outcome::NotFreed)
+            {
+                s_horseFailed.push_back({s_dismountX, s_dismountY});
+                LOG("AgentStuck: off the horse freed nothing at tile {},{}: the horse is not the cause here", s_dismountX,
+                    s_dismountY);
+            }
+            g_onFootUntil = now + HorseJam::footMs(outcome);   // freed: 5 min on foot; not: back in the saddle at once
+            s_dismountAt = 0;
+        }
+    }
     if (!s_since || moved || busy || g_lastHurtAt != s_hurt || g_lootCount != s_loot || g_questsDoneAt != s_quests)
     {
         s_x = self->x;
@@ -12154,12 +12182,26 @@ static void watchStuck(DWORD now, const cCreature* self)
     static DWORD s_mountedSince = 0;
     const bool mountedNow = HeroProfile::current().mounted;
     s_mountedSince = mountedNow ? (s_mountedSince ? s_mountedSince : now) : 0;
-    if (now - s_since >= 20000 && s_offFor != s_since && mountedNow && now - s_mountedSince >= 20000 &&
-        (ClickWalk::routing() || g_questTravel))
+    if (s_offFor != s_since && !s_dismountAt)
     {
-        s_offFor = s_since;
-        g_onFootUntil = now + 300000;
-        LOG("AgentStuck: 20 s in one place on horseback (layer {}): off the horse", reinterpret_cast<const uint8_t*>(self)[0x24]);
+        HorseJam::Facts facts{};
+        facts.stuckMs = static_cast<uint32_t>(now - s_since);
+        facts.mountedMs = mountedNow ? static_cast<uint32_t>(now - s_mountedSince) : 0u;
+        facts.walking = ClickWalk::routing() || g_questTravel;
+        facts.sinceFightMs = AutoAttack::foughtWithin(HorseJam::kFightQuietMs) ? 0u : HorseJam::kFightQuietMs;
+        for (const HorseSpot& spot : s_horseFailed)
+        {
+            facts.failedHere += std::abs(spot.x - tileX) <= 10 && std::abs(spot.y - tileY) <= 10 ? 1u : 0u;
+        }
+        if (HorseJam::decide(facts) == HorseJam::Action::Dismount)
+        {
+            s_offFor = s_since;
+            s_dismountAt = now ? now : 1;
+            s_dismountX = tileX;
+            s_dismountY = tileY;
+            g_onFootUntil = now + HorseJam::kJudgeAfterMs;   // on foot while it is judged
+            LOG("AgentStuck: 20 s in one place on horseback (layer {}): off the horse", reinterpret_cast<const uint8_t*>(self)[0x24]);
+        }
     }
     // The 5-min reload is StuckReload's (A4/A5 2026-12-17/18: 18 loads, 15 of them one jam at 2884,1462). Asked every
     // minute while it waits or holds; it loads once, and then the jam's clock starts again (s_since).
