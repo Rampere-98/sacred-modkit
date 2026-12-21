@@ -87,6 +87,17 @@ int main()
         step(s, 500u, true);
         CHECK(s.activeMs == 1001u);
     }
+    // Steps 6 s apart never count as active time, but 3 h of wall clock end the search (review E1).
+    {
+        State s;
+        bool gave = false;
+        for (uint32_t t = 1000; t < 3u * 3600u * 1000u + 20000u && !gave; t += 6000)
+        {
+            gave = step(s, t, false) == Verdict::GiveUp;
+        }
+        CHECK(gave);
+        CHECK(s.activeMs == 0 && s.firstTick == 0);
+    }
     if (g_failed)
     {
         std::printf("escort_search_test: %d failed\n", g_failed);
