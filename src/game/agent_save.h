@@ -29,6 +29,9 @@ namespace AgentSave
     // comes back so the caller can tell it. stuckMs: no progress for that long; legitWait: talking, trading, a fight
     // about.
     StuckReload::Verdict reloadStuck(uint32_t stuckMs, bool legitWait);
+    // Save and close the process for the launcher to start it again (a clean restart): the save of a restart asked
+    // for, the agent's map written, and 10 s after the save was sent the process ends. why: for the log.
+    void restartClean(const char* why);
     // In the start menu: the copy's saved game loaded straight from there, as the menu's Load does (Manolito, block S
     // 2b); false with none (a new game then). Asked once a start.
     bool loadFromMenu();

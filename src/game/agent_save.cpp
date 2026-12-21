@@ -10,6 +10,7 @@
 #include "game/gear.h"
 #include "game/map_memory.h"
 #include "game/mem_guard.h"
+#include "game/mem_warn.h"
 #include "game/save_pace.h"
 #include "game/stuck_reload.h"
 #include "game/whereabouts.h"
@@ -78,6 +79,11 @@ namespace
     };
     std::vector<ReloadSpot> g_reloadSpots;
     bool g_reloadEarlier = false;   // the last save holds the jam: the save before it is loaded instead
+    MemWarn::Window g_memWindow{};      // the last three free address space readings (MB)
+    DWORD g_memWaitSince = 0;           // since when the readings ask for a close
+    DWORD g_startedAt = GetTickCount(); // the process's age for MemWarn (the dll is loaded at its start)
+    bool g_exitAfterSave = false;       // restartClean: end the process once the save is sent
+    DWORD g_exitAskedAt = 0;
     DWORD g_lastSaveAt = 0;     // when the last save (of any kind) was asked for, in this process
     bool g_haveSaved = false;   // g_lastSaveAt is valid
 
@@ -356,6 +362,14 @@ namespace
         }
     }
 
+    // One reading of the free address space for MemWarn (after measureFreeSpace).
+    void takeReading()
+    {
+        size_t largest = 0, total = 0;
+        measureFreeSpace(largest, total);
+        MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
+    }
+
     // freshProcess: the load at the copy's start, where closing frees nothing (the reviewer, 2026-12-21: a loop of
     // restarts if a new process were tight already).
     void load(DWORD now, const char* why, bool freshProcess = false)
@@ -367,6 +381,7 @@ namespace
         {
             size_t largest = 0, total = 0;
             measureFreeSpace(largest, total);
+            MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
             if (!freshProcess && MemGuard::tooTightToLoad(largest >> 20, total >> 20))
             {
                 // The map written first, in this thread (its own 15-min save would be lost with the process).
@@ -704,6 +719,55 @@ void AgentSave::onFrame()
         }
         LOG("AgentSave: no GAME{:02d} yet: this new game is the copy's", g_slot);
     }
+    // restartClean: the save was sent 10 s ago (it takes ~3 s): the map written here, in this thread, and the process
+    // ends; ten minutes after it was asked with no save made (none could be: no calm, no space), it ends anyway.
+    if (g_exitAfterSave &&
+        ((g_actionSave && g_actionAt && now - g_actionAt >= 10000 && static_cast<int>(g_actionAt - g_exitAskedAt) >= 0) ||
+         now - g_exitAskedAt >= 600000))
+    {
+        MapMemory::save(now, 0);
+        LOG("AgentSave: the address space is getting tight: closed for the launcher to start it again");
+        ExitProcess(0);
+    }
+    // MemWarn: a reading every 5 min besides those of the saves and loads, and the decision.
+    {
+        static DWORD s_readAt = 0;
+        if (!s_readAt || now - s_readAt >= 300000)
+        {
+            s_readAt = now ? now : 1;
+            takeReading();
+        }
+        const MemWarn::Level level = MemWarn::assess(g_memWindow);
+        if (level == MemWarn::Level::Ok)
+        {
+            g_memWaitSince = 0;
+        }
+        else
+        {
+            if (!g_memWaitSince)
+            {
+                g_memWaitSince = now ? now : 1;
+                LOG("AgentSave: the free address space is {} MB in one piece, {} MB in all: a clean close is wanted ({})",
+                    g_memWindow.r[g_memWindow.n - 1].largestMb, g_memWindow.r[g_memWindow.n - 1].totalMb,
+                    level == MemWarn::Level::CloseNow ? "now" : "soon");
+            }
+            if (!g_exitAfterSave)
+            {
+                MemWarn::Calm calm{};
+                calm.alive = hero->health > 0;
+                calm.shopOrTalk = Gear::shopOpen() || *(reinterpret_cast<const uint8_t*>(hero) + 0xFC) == 0xA;
+                calm.worldChanging = worldChanging();
+                calm.sinceFightMs = AutoAttack::foughtWithin(MemWarn::kCalmFightMs) ? 0 : MemWarn::kCalmFightMs;
+                calm.sinceActionMs = g_actionAt ? static_cast<uint32_t>(now - g_actionAt) : MemWarn::kCalmLoadMs;
+                if (MemWarn::closeNow(level, calm, static_cast<uint32_t>(now - g_startedAt),
+                                      static_cast<uint32_t>(now - g_memWaitSince)))
+                {
+                    AgentSave::restartClean(level == MemWarn::Level::CloseNow ? "free address space under the load's limit"
+                                                                               : "free address space falling");
+                }
+            }
+        }
+    }
     // After a load the hero is settling in (its health read anew); after a save it stays in the world, and a death
     // then is one (the live verifier, 2026-11-11: A5 saved at 21:20:59, died at 21:21:01, the death missed in the
     // save's 15 s, the game's own respawn went on with no load, the hero «bugged» for 17 min).
@@ -1006,6 +1070,7 @@ void AgentSave::onFrame()
             }
         }
         LOG("AgentSave: free address space {} MB, the largest piece {} MB", total >> 20, largest >> 20);
+        MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
         if (largest < (24u << 20))
         {
             LOG("AgentSave: under 24 MB free in one piece: no save now, the game would crash building it");
@@ -1105,6 +1170,33 @@ bool AgentSave::nearDeathSpot(int x, int y, bool stuckToo)
 void AgentSave::reloadStuck()
 {
     g_reloadWanted = true;
+}
+
+void AgentSave::restartClean(const char* why)
+{
+    if (g_exitAfterSave)
+    {
+        return;
+    }
+    const DWORD now = GetTickCount();
+    size_t largest = 0, total = 0;
+    measureFreeSpace(largest, total);
+    if ((largest >> 20) < 40)
+    {
+        // A save would not fit (the game would crash building it): the last one, at most 15 min old, is the one loaded.
+        MapMemory::save(now, 0);
+        LOG("AgentSave: {}: {} MB free in one piece, too little to save: closed for the launcher to start it again", why,
+            largest >> 20);
+        ExitProcess(0);
+    }
+    g_exitAfterSave = true;
+    g_exitAskedAt = now;
+    g_saveWanted = true;
+    g_periodicSave = false;
+    g_restartSave = true;
+    addCause(SavePace::Restart);
+    LOG("AgentSave: {}: a clean close is coming: a save due", why);
+    MapMemory::save(now, 1);
 }
 
 StuckReload::Verdict AgentSave::reloadStuck(uint32_t stuckMs, bool legitWait)
