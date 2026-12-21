@@ -4022,6 +4022,8 @@ namespace
     // jam there parks its tile, not the order's goal's.
     bool g_detouring = false;
     int32_t g_detourX = 0, g_detourY = 0;
+    // The quest number questTarget follows now (kept through a GoalHold; 0: none), for the stuck hold to park it.
+    int32_t g_followedGoal = 0;
     std::vector<int32_t> g_givenUpQuests;
 
     // Failed quests and the copy's slot (the coordinator, 2026-11-16: no save ever after a quest failed; one failed for
@@ -5824,6 +5826,7 @@ namespace
         if (g_questBook.empty() || g_questBook.front().blocked)
         {
             s_keptNumber = 0;
+            g_followedGoal = 0;
             s_followed = 0;
             g_detouring = false;
             return false;
@@ -5837,6 +5840,7 @@ namespace
                 g.way / kTileSize, bandFirst + 1);
         }
         s_keptNumber = g.number;
+        g_followedGoal = g.number;
         // A hard cap (the coordinator, 2026-11-17: «ninguna meta seguida más de 45 min sin un paso de misión hecho,
         // pase lo que pase»; A3 501, A5 701, A6 1602 followed 09:10-10:43 and never skipped: the stall clock counts only
         // steps of the quest branch, under 30 s apart, away from the goal and with no new best distance, and shops,
@@ -12253,9 +12257,10 @@ static void watchStuck(DWORD now, const cCreature* self)
             // 24 h) and the place shunned like a stuck death spot, so the next goal takes another way. Once a jam.
             s_holdParkedFor = s_since;
             AgentSave::noteStuckSpot(static_cast<int>(self->x / kTileSize), static_cast<int>(self->y / kTileSize));
-            if (!g_questBook.empty() && g_questBook.front().number > 0)
+            // The goal the hero follows (kept through a GoalHold), not the book's first, and only when it is on a quest.
+            if (g_intent == Intent::Quest && g_followedGoal > 0)
             {
-                orderSkip(g_questBook.front().number, now, "stuck 5 min at a spot that cost loads already (hold)");
+                orderSkip(g_followedGoal, now, "stuck 5 min at a spot that cost loads already (hold)");
             }
         }
     }
