@@ -24,7 +24,9 @@ int main()
     CHECK(delayMs(0) == 10000);                 // never a zero wait
     CHECK(due(5, 0));                           // never set: due
     CHECK(!due(1000, 2000) && due(2000, 2000) && due(2001, 2000));
-    CHECK(due(10, 0xFFFFFFF0u + 20u) == due(10, 4u)); // wrap: until = 4 (mod 2^32) is in the past for now = 10
+    CHECK(due(10, 0xFFFFFFF0u + 20u));          // until = 4 (mod 2^32) is in the past for now = 10
+    CHECK(due(10, 4u));
+    CHECK(!due(0xFFFFFFF0u, 4u));               // until just past the wrap, now just before it
     CHECK(!due(0xFFFFFFF0u, 5u));               // until just past the wrap, now just before it: not due
     // The A5 episode: 429 tries in 15.5 min become at most 1 + 1 + 1 + 1 + 3 = 7 with this schedule.
     {

@@ -29,6 +29,13 @@ namespace GoalHold
         return static_cast<int64_t>(tiles / kTilesPerSec * 1000.0);
     }
 
+    // A block of the window not counted yet (holdUntil 0: none counted; else more than 5 s past the last one). The signed
+    // difference alone is wrong once the tick count is above 2^31 (24.8 days up; review G1).
+    inline bool countsNewBlock(uint32_t holdUntil, uint32_t blockEnd)
+    {
+        return holdUntil == 0 || static_cast<int32_t>(blockEnd - holdUntil) > 5000;
+    }
+
     inline bool hold(const In& in)
     {
         if (in.blockedLeftMs <= 0 || in.blockedLeftMs > kShortBlockMs)

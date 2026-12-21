@@ -10,13 +10,24 @@ namespace QuestKindRules
 {
     enum class Kind { Unknown, Talk, Kill, Fetch, Escort, Go };
 
+    // A letter (any char above ASCII counts: the journal's accents), for the start of a word.
+    inline bool isLetter(wchar_t c)
+    {
+        return c >= 0x80 || (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+    }
+
+    // A word of the list starts a word of the text (not inside one: «vence» in «convence», «trae» in «distrae»,
+    // «get » in «target »; review 21-12). A conjugation or a plural still matches («traer», «mata» in «matan»).
     inline bool hasAny(const std::wstring& s, std::initializer_list<const wchar_t*> words)
     {
         for (const wchar_t* w : words)
         {
-            if (s.find(w) != std::wstring::npos)
+            for (size_t at = s.find(w); at != std::wstring::npos; at = s.find(w, at + 1))
             {
-                return true;
+                if (at == 0 || !isLetter(s[at - 1]))
+                {
+                    return true;
+                }
             }
         }
         return false;

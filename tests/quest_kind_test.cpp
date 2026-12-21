@@ -28,6 +28,11 @@ int main()
     CHECK(classify(L"busca al jefe y lucha contra él") == Kind::Kill);       // a conjugated fight verb wins over «busca»
     CHECK(classify(L"busca el hacha y trae su empuñadura") == Kind::Fetch);  // no fight verb: still a fetch
     CHECK(classify(L"find the chief and fight against him") == Kind::Kill);
+    CHECK(classify(L"kill the ogre and bring his head") == Kind::Kill);      // a strong word wins, English
+    CHECK(classify(L"bring me his axe and prepare for battle") == Kind::Fetch);
+    CHECK(classify(L"no me convence el trato") == Kind::Unknown);            // «vence» inside «convence»: no kill
+    CHECK(classify(L"se distrae con el ruido") == Kind::Unknown);            // «trae» inside «distrae»: no fetch
+    CHECK(classify(L"destroy the target") == Kind::Kill);
     CHECK(classify(L"escolta a la mujer hasta su marido") == Kind::Escort);
     CHECK(classify(L"habla con el herrero") == Kind::Talk);
     CHECK(classify(L"nada que ver") == Kind::Unknown);

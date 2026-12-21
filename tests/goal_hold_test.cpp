@@ -77,6 +77,12 @@ int main()
         CHECK(!hold(in)); // held twice: the order turns
     }
 
+    // G1: a block not counted yet, also with a high tick count (the signed difference alone failed there).
+    CHECK(countsNewBlock(0, 0x90000000u));               // none counted, high tick count: counts
+    CHECK(countsNewBlock(100000, 106000));               // 6 s later: counts
+    CHECK(!countsNewBlock(100000, 105000));              // 5 s: not yet
+    CHECK(countsNewBlock(0xFFFFFF00u, 0x00002000u));     // across the wrap
+
     if (g_failed)
     {
         std::printf("goal_hold_test: %d failed\n", g_failed);

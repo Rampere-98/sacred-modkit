@@ -398,6 +398,14 @@ namespace
     {
         static std::vector<AddrCensus::Region> s_prev, s_cur;
         static uint32_t s_reading = 0, s_lastLargest = 0;
+        // Reserved once (~200 KB): the vectors must not grow, by doubling, in the heap whose holes are being measured.
+        static bool s_reserved = false;
+        if (!s_reserved)
+        {
+            s_reserved = true;
+            s_prev.reserve(8192);
+            s_cur.reserve(8192);
+        }
         walkRegions(s_cur);
         const AddrCensus::Summary s = AddrCensus::summarize(s_cur.data(), s_cur.size());
         const uint32_t largest = static_cast<uint32_t>(s.top[0].size >> 20);
