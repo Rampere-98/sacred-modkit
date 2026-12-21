@@ -5,6 +5,7 @@
 #include "game/cheats.h"
 #include "game/aim_assist.h"
 #include "game/auto_attack.h"
+#include "game/slot_retry.h"
 #include "game/gear.h"
 #include "game/combat_state.h"
 #include "game/hero_build.h"
@@ -2840,6 +2841,19 @@ namespace
         return found;
     }
 
+    // SlotRetry: per weapon slot, no try before this tick after a «no room in the backpack», and the failures in a row.
+    // Back to nothing when a slot's weapon went back, after a merchant trip and after the backpack was sorted.
+    DWORD g_slotRetryAt[5] = {};
+    int g_slotNoRoom[5] = {};
+    void resetSlotRetries()
+    {
+        for (int i = 0; i < 5; ++i)
+        {
+            g_slotRetryAt[i] = 0;
+            g_slotNoRoom[i] = 0;
+        }
+    }
+
     // A weapon slot's weapons back to the backpack, a hand at a time as the game's own drops (the reviewer, P1): each
     // only once a cell is found for it, and put back in its hand if the backpack does not take it. True once the slot
     // is empty; nothing is ever lost.
@@ -2857,7 +2871,15 @@ namespace
             uint16_t cell = 0;
             if (!sizeOf(id, w, h) || !fn<FindFree>(g_findFree)(pack, nullptr, w, h, &cell, 0))
             {
-                LOG("Gear: weapon slot {}: no room in the backpack for {:x}, the slot left as it is", slot + 1, id);
+                int packCells = 0;
+                const int freeCells = freeCellsOf(pack, &packCells);
+                if (slot >= 0 && slot < 5)
+                {
+                    g_slotRetryAt[slot] = GetTickCount() + SlotRetry::delayMs(++g_slotNoRoom[slot]);
+                }
+                LOG("Gear: weapon slot {}: no room in the backpack for {:x} ({} cells free, a {}x{} piece): the slot left as it "
+                    "is, again in {} s", slot + 1, id, freeCells, w, h,
+                    slot >= 0 && slot < 5 ? SlotRetry::delayMs(g_slotNoRoom[slot]) / 1000 : 0u);
                 return false;
             }
             fn<SetSlotHand>(g_setSlotHand)(pack, nullptr, static_cast<uint32_t>(slot), hand, 0, 1);
@@ -2878,6 +2900,11 @@ namespace
             }
             g_noPutOn[id] = GetTickCount();     // not put back on at once (equipOne, the slots): no back and forth
             g_agentPut.erase(id);
+            if (slot >= 0 && slot < 5)
+            {
+                g_slotNoRoom[slot] = 0;     // a weapon went back: the next failure waits 10 s again
+                g_slotRetryAt[slot] = 0;
+            }
         }
         return !slotItem(pack, slot, 0) && !slotItem(pack, slot, 1);
     }
@@ -3030,7 +3057,7 @@ namespace
                 }
                 weak = weak < 0 || rarityScore(worth(w)) < rarityScore(worth(slotWeapon(pack, weak))) ? slot : weak;
             }
-            if (weak >= 0)
+            if (weak >= 0 && weak < 5 && SlotRetry::due(GetTickCount(), g_slotRetryAt[weak]))
             {
                 if (!Act::allowed(Act::Kind::WeaponSlots, "give back a weapon with no element of its own beside the other slots"))
                 {
@@ -3112,6 +3139,13 @@ namespace
                 continue;
             }
             targets.push_back({slot, "a better weapon for it", ownClassOnly(hero, w), rarityScore(worth(w)) + worth(w).score * 0.05f});
+        }
+        // A slot whose weapon found no room lately waits its turn (SlotRetry); the other slots are not held by it.
+        {
+            const DWORD slotNow = GetTickCount();
+            std::erase_if(targets, [slotNow](const Target& t) {
+                return t.slot >= 0 && t.slot < 5 && !SlotRetry::due(slotNow, g_slotRetryAt[t.slot]);
+            });
         }
         if (targets.empty())
         {
@@ -5471,6 +5505,7 @@ namespace
                 mode, mode ? "by rows" : "by columns", before.freeCells, after.freeCells, before.fits2x4 ? "yes" : "no",
                 after.fits2x4 ? "yes" : "no");
             (void)hero;
+            resetSlotRetries();     // the pack was ordered: a hole may be there now
             g_sortState = g_sortOpened ? 3 : 0;
             g_sortStateAt = now;
             g_sortTries = 0;
@@ -5687,6 +5722,7 @@ namespace
                         g_sellWhy[6], g_sellWhy[7], g_sellWhy[8], g_sellWhy[9], g_sellWhy[10], g_sellWhy[11]);
                 }
                 g_tripDone = true;
+                resetSlotRetries();     // sold: the pack has room, the slots try again
                 g_sortWanted = true;
                 g_tripDoneAt = GetTickCount();
                 g_sellTaken = false;
