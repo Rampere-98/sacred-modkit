@@ -661,13 +661,29 @@ namespace
         // A quest's axe or sword is equipment but no loot: never left by grade (15054, 15042, 154 of A4/A5, 16-18-12:
         // «white, below the grade asked for, left lying» and the quest never done; LootRules, unit-tested in CI).
         const bool questItem = questThing(object);
-        if (loot == Loot::Item && !questItem && goldEnough && !droppedGold && isEquipment(object) && !Gear::heroWeapon(id) &&
+        if (loot == Loot::Item && goldEnough && !droppedGold && isEquipment(object) && !Gear::heroWeapon(id) &&
             (Config::autoAttack.minRarity > 0 || !Config::autoAttack.keepSets))
         {
             const int grade = Gear::grade(id, true);
             const bool keep = grade < 0 || (grade == 4 ? Config::autoAttack.keepSets || Config::autoAttack.minRarity == 0
                                                        : grade >= Config::autoAttack.minRarity);
-            if (!keep)
+            if (!keep && questItem)
+            {
+                // The grade filter would have left it: a quest item is taken whatever its grade (once an item, for the
+                // test to count them).
+                static std::unordered_set<uint32_t> s_toldQuest;
+                if (s_toldQuest.size() > 512)
+                {
+                    s_toldQuest.clear();
+                }
+                if (s_toldQuest.insert(id).second)
+                {
+                    static const char* kQuestNames[] = {"white", "blue", "yellow", "gold", "set"};
+                    LOG("AutoAttack: quest item {:x} ({}) taken whatever its grade ({} gold, level {})", id,
+                        grade >= 0 && grade <= 4 ? kQuestNames[grade] : "?", heroGold, heroLevel);
+                }
+            }
+            else if (!keep)
             {
                 static std::unordered_set<uint32_t> s_told;
                 if (s_told.size() > 512)

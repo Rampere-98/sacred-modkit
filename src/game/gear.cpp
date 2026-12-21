@@ -2104,8 +2104,16 @@ namespace
         }
         g_dropAt = now;
         g_dropId = worstId;
-        LOG("Gear: backpack full: {:x} (grade {}, {} squares) dropped for {:x} lying about (grade {}, {}x{})", worstId, worstGrade,
-            worstArea, ground, groundGrade, gw, gh);
+        if (questGround)
+        {
+            LOG("Gear: room made for quest item {:x} ({}x{}): {:x} (grade {}, {} squares) dropped from the full backpack",
+                ground, gw, gh, worstId, worstGrade, worstArea);
+        }
+        else
+        {
+            LOG("Gear: backpack full: {:x} (grade {}, {} squares) dropped for {:x} lying about (grade {}, {}x{})", worstId,
+                worstGrade, worstArea, ground, groundGrade, gw, gh);
+        }
         Inject::engineCall(&dropOnEngine, nullptr);
         return true;
     }

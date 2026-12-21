@@ -2486,6 +2486,21 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
                 continue;
             }
             const int n = index(nx, ny);
+            // The start tile walled on its four sides, left by a diagonal (StepRule::diagonalOk): on record once per tile.
+            if (d >= 4 && cell == startCell && step[n] && !step[index(nx, y)] && !step[index(x, ny)])
+            {
+                const auto closed = [&](int ax, int ay) {
+                    return ax < x0 || ay < y0 || ax >= x0 + w || ay >= y0 + h || !step[index(ax, ay)];
+                };
+                static std::atomic<uint64_t> s_boxedTold{0};
+                const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(y);
+                if (closed(x + 1, y) && closed(x - 1, y) && closed(x, y + 1) && closed(x, y - 1) &&
+                    s_boxedTold.exchange(key) != key)
+                {
+                    LOG("MapMemory: route {},{} to {},{}: diagonal step out of the boxed-in tile {},{} to {},{}", fromX, fromY,
+                        toX, toY, x, y, nx, ny);
+                }
+            }
             // A diagonal needs both sides walkable, but out of the start tile (A4/A5: 2884,1462, walled on its four sides).
             if (!step[n] || (d >= 4 && !StepRule::diagonalOk(step[index(nx, y)] != 0, step[index(x, ny)] != 0,
                                                               cell == startCell)))
