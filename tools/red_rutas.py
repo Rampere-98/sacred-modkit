@@ -543,6 +543,15 @@ def cmd_red(a):
         for i, j, suffix, box in doors:
             f.write(f"P {new_id[i]} {new_id[j]} {DOOR_COST} {suffix.replace(' ', '_')} {box}\n")
     os.replace(tmp, out)
+    # The world patch is part of the net: by default the goals of tools/data/red_metas_mundo.txt, so regenerating the net
+    # with the usual command keeps it. Without --mundo (the WORLD files it is worked out from) it cannot be made.
+    if not a.metas_mundo:
+        default = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "red_metas_mundo.txt")
+        if os.path.isfile(default):
+            if a.mundo:
+                a.metas_mundo = default
+            else:
+                print("WARNING: no --mundo: the world patch (tools/data/red_metas_mundo.txt) was NOT applied to the net")
     if a.metas_mundo:
         append_world_patch(a, out)
     # Connected parts: a net in pieces leaves trips between them to the old ways.
