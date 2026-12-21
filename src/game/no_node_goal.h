@@ -4,16 +4,17 @@
 // islands check): the givers of quests 10252, 15079 and 15082 lie on a land mass the hero cannot walk to (212 tiles of
 // water between, no node of the net, no door, none of the hero's portals leads there), yet each was tried 23-26 times,
 // 2-3 h in all, the «no way found» block rising to 2 h and the goal coming back through the book. Once the net has no node
-// within kReach tiles of it, the agent's map knows no ground within kReach and the travel gave up on it twice, it is
-// parked 6 h, 12 h, then 24 h; it is let go sooner when the hero joins a portal it had not, or its map gains ground near.
+// within kReach tiles of it, the agent's map knows no ground within kReach and the travel gave up on it three times, it
+// is parked 1 h, 6 h, then 24 h (review 59b680dc P5: the first park is short, a goal on unexplored land may be a false
+// positive); it is let go sooner when the hero joins a portal it had not, or its map gains ground near.
 // Time is a 32-bit millisecond tick that may wrap: differences are taken signed.
 #include <cstdint>
 
 namespace NoNodeGoal
 {
     inline constexpr int kReach = 120;     // as RouteNet's kReach: a node this near an end is tried for it (tiles)
-    inline constexpr int kMinLocks = 2;    // «no way found» blocks of the tile before it is parked
-    inline constexpr uint32_t kParkMinutes[3] = {360, 720, 1440};
+    inline constexpr int kMinLocks = 3;    // «no way found» blocks of the tile before it is parked
+    inline constexpr uint32_t kParkMinutes[3] = {60, 360, 1440};   // a first wrong park costs an hour, not six
 
     struct Evidence
     {
@@ -81,6 +82,13 @@ namespace NoNodeGoal
             return true;
         }
         return (e.portals & ~s.portalsAtPark) != 0 || e.mapKnownNear;
+    }
+
+    // True when a block that ends at `blockUntil`, put on the tile later, must not replace the park (it would cut it
+    // short: review 59b680dc P4). A block as long or longer may.
+    inline bool keepsPark(const State& s, uint32_t blockUntil)
+    {
+        return s.parked && static_cast<int32_t>(s.until - blockUntil) > 0;
     }
 
     // The park is over (after lifted() said so): the goal may be tried again, the next park is longer.

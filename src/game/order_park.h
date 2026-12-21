@@ -66,6 +66,33 @@ namespace OrderPark
         return s.until != 0 && static_cast<int32_t>(now - s.until) < 0;
     }
 
+    // True when `oldUntil` is a park still running that outlasts `proposed`: the shorter one must not replace it
+    // (orderSkip's longer park, deadGoal's hours over OrderPark's, the 45 min cap's 2 h over a 6 h park).
+    inline bool keepLonger(uint32_t oldUntil, uint32_t proposed, uint32_t now)
+    {
+        return oldUntil != 0 && static_cast<int32_t>(now - oldUntil) < 0 &&
+               static_cast<int32_t>(oldUntil - proposed) > 0;
+    }
+
+    inline constexpr uint32_t kCapParkMs = 7200000u;   // the 45 min cap's park: 2 h, or 3 other quests done
+    inline constexpr int kCapQuests = 3;
+
+    // The 45 min cap put a quest aside (after orderSkip ran): its 2 h and «back after 3 other quests done», but only
+    // when that is the longer park; a park of 2 h or more already there (OrderPark's 6 h and 24 h, deadGoal's hours)
+    // stays as it is, with its own untilDone. Returns true when the cap's park was applied.
+    inline bool capPark(uint32_t& until, int& untilDone, uint32_t now, int questsDone)
+    {
+        uint32_t capUntil = now + kCapParkMs;
+        capUntil = capUntil ? capUntil : 1u;
+        if (until == 0 || static_cast<int32_t>(capUntil - until) >= 0)
+        {
+            until = capUntil;
+            untilDone = questsDone + kCapQuests;
+            return true;
+        }
+        return false;
+    }
+
     // What is kept beside the exe: the ms left (0 = none), and the way back into `until` on the next run.
     inline uint32_t leftMs(const State& s, uint32_t now)
     {

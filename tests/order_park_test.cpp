@@ -1,11 +1,13 @@
 // Tests for OrderPark (src/game/order_park.h), the pure core of the order's staged parking of skipped quests.
 // Build: g++ -std=c++20 -Wall -Wextra -Isrc/game tests/order_park_test.cpp -o order_park_test && ./order_park_test
 // The 15058 numbers come from docs/Atascos-2026-12-16.md §3 (A5, 63 h: 37 «gone for long» skips every 30 min).
+#include "dead_goal.h"
 #include "order_park.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 
 using namespace OrderPark;
 
@@ -143,6 +145,91 @@ int main()
         CHECK(untilFromLeft(0, restarted) == 0);
         CHECK(leftMs(s, 5000 + 30 * MIN) == 0);              // over: nothing is kept
         CHECK(untilFromLeft(0xFFFFFFFFu - 100u, 101u) == 1); // the sum wraps onto 0
+    }
+
+    // 12. keepLonger: a park still running that outlasts the proposed one is kept; an over, equal or shorter one is not.
+    {
+        const uint32_t now = 10000;
+        CHECK(keepLonger(now + 6 * H, now + 2 * H, now));
+        CHECK(!keepLonger(now + 2 * H, now + 2 * H, now));      // equal: nothing to keep
+        CHECK(!keepLonger(now + 1 * H, now + 2 * H, now));
+        CHECK(!keepLonger(0, now + 2 * H, now));                // none
+        CHECK(!keepLonger(now - 1, now - 100, now));            // over already
+        // across the wrap
+        const uint32_t w = 0xFFFFF000u;
+        CHECK(keepLonger(w + 6 * H, w + 2 * H, w));
+        CHECK(!keepLonger(w + 2 * H, w + 6 * H, w));
+    }
+    // 13. The 45 min cap with OrderPark and deadGoal (review 59b680dc P1, P2).
+    {
+        const uint32_t now = 50000;
+        // 13a. Nothing longer there: the cap's 2 h and «3 other quests done».
+        {
+            uint32_t until = now + 30 * MIN;   // the first skip's 30 min
+            int untilDone = 0;
+            CHECK(capPark(until, untilDone, now, 7));
+            CHECK(until == now + 2 * H && untilDone == 10);
+        }
+        // 13b. Parked 2 h exactly (the second skip): the cap still applies, with its untilDone, as before.
+        {
+            uint32_t until = now + 2 * H;
+            int untilDone = 0;
+            CHECK(capPark(until, untilDone, now, 7));
+            CHECK(until == now + 2 * H && untilDone == 10);
+        }
+        // 13c. Parked 6 h and 24 h (OrderPark's third and later skips): the cap does not shorten it nor set untilDone.
+        {
+            State s;
+            for (int i = 0; i < 3; ++i)
+            {
+                onSkip(s, now);
+            }
+            CHECK(s.until == now + 6 * H);
+            uint32_t until = s.until;
+            int untilDone = 0;
+            CHECK(!capPark(until, untilDone, now, 7));
+            CHECK(until == now + 6 * H && untilDone == 0);
+            onSkip(s, now);
+            until = s.until;
+            CHECK(!capPark(until, untilDone, now, 7));
+            CHECK(until == now + 24 * H);
+        }
+        // 13d. Not parked at all, and a park over: the cap applies.
+        {
+            uint32_t until = 0;
+            int untilDone = 0;
+            CHECK(capPark(until, untilDone, now, 0));
+            CHECK(until == now + 2 * H && untilDone == 3);
+            until = now - 5;
+            untilDone = 0;
+            CHECK(capPark(until, untilDone, now, 0));
+            CHECK(until == now + 2 * H);
+        }
+        // 13e. The sum wrapping onto 0 is stored as 1.
+        {
+            uint32_t until = 0;
+            int untilDone = 0;
+            CHECK(capPark(until, untilDone, 0u - 2 * H, 0));
+            CHECK(until == 1u);
+        }
+        // 13f. deadGoal on a quest parked 24 h: its 1 h does not shorten it (the caller's keepLonger); with no long
+        //      park its own hours stand.
+        {
+            State s;
+            for (int i = 0; i < 4; ++i)
+            {
+                onSkip(s, now);
+            }
+            DeadGoal::State st{s.until, 0, 1};      // one dead goal so far: the next is the second, 1 h
+            const DeadGoal::Result r = DeadGoal::decide(15058, now, std::nullopt, st);
+            CHECK(r.kind == DeadGoal::Kind::Penalized && r.hours == 1);
+            CHECK(st.until == now + H);
+            CHECK(keepLonger(s.until, st.until, now));
+            State none;
+            DeadGoal::State st2{0, 0, 1};
+            DeadGoal::decide(15058, now, std::nullopt, st2);
+            CHECK(!keepLonger(none.until, st2.until, now) && st2.until == now + H);
+        }
     }
 
     if (g_failed)

@@ -8,6 +8,7 @@
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
 #include "game/quest_order_rules.h"
+#include "game/skip_line.h"
 #include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
@@ -52,6 +53,7 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <ctime>
 #include <iterator>
 #include <mutex>
 #include <thread>
@@ -4102,11 +4104,6 @@ namespace
     std::unordered_map<uint64_t, DWORD> g_travelBlocked;
     // Why a tile is held (telemetry only for the `goal change:` log line; g_travelBlocked decides).
     std::unordered_map<uint64_t, std::string> g_blockWhy;
-    void blockTile(uint64_t key, DWORD until, const char* why)
-    {
-        g_travelBlocked[key] = until;
-        g_blockWhy[key] = why;
-    }
     // The goals parked for having no route-net node near them nor ground on the agent's map (NoNodeGoal, no_node_goal.h:
     // the givers of 10252, 15079 and 15082 across the water, 23-26 tries each), by the same tile key as g_travelBlocked.
     struct NoNodePark
@@ -4115,6 +4112,17 @@ namespace
         int layer = 0, tx = 0, ty = 0;   // the tile, for the map's check when it is lifted
     };
     std::unordered_map<uint64_t, NoNodePark> g_noNodePark;
+    void blockTile(uint64_t key, DWORD until, const char* why)
+    {
+        // A tile parked by NoNodeGoal keeps its longer park: a shorter block put on it later must not cut it short.
+        if (const auto p = g_noNodePark.find(key);
+            p != g_noNodePark.end() && NoNodeGoal::keepsPark(p->second.st, static_cast<uint32_t>(until)))
+        {
+            return;
+        }
+        g_travelBlocked[key] = until;
+        g_blockWhy[key] = why;
+    }
     // Once a minute: the parks whose time is over, or whose reason went (the hero joined a portal it had not, its map
     // gained ground near the goal), are let go. Only the tile's own park is erased from g_travelBlocked: a block put
     // there since (a «no way found» after the time was over) stays.
@@ -4199,28 +4207,28 @@ namespace
         {
             return;
         }
-        char line[128];
+        char line[192];
+        const long long wallNow = static_cast<long long>(std::time(nullptr));
         while (std::fgets(line, sizeof(line), f))
         {
-            // The 9th column (fruitless) is new: the older files with 6 to 8 columns still read, it stays 0.
-            int number = 0, count = 0, level = 0, done = 0, failed = 0, untilDone = 0, dead = 0, fruitless = 0;
-            unsigned long left = 0;
-            if (std::sscanf(line, "%d %d %d %d %d %lu %d %d %d", &number, &count, &level, &done, &failed, &left,
-                            &untilDone, &dead, &fruitless) < 6)
+            // The 9th column (fruitless) and the 10th (the park's end by the wall clock, which rules over the ms left)
+            // are new: the older files with 6 to 9 columns still read, the missing ones stay 0 (skip_line.h).
+            SkipLine::Line sl;
+            if (!SkipLine::parse(line, wallNow, sl))
             {
                 continue;
             }
-            if (number > 0 && (count > 0 || dead > 0 || fruitless > 0))
+            if (sl.number > 0 && (sl.count > 0 || sl.dead > 0 || sl.fruitless > 0))
             {
-                OrderSkip& k = g_orderSkips[number];
-                k.count = count;
-                k.dead = dead;
-                k.fruitless = std::clamp(fruitless, 0, OrderPark::kMaxFruitless);
-                k.level = level;
-                k.done = done;
-                k.failed = failed;
-                k.untilDone = untilDone;
-                k.until = OrderPark::untilFromLeft(static_cast<uint32_t>(left), static_cast<uint32_t>(now));
+                OrderSkip& k = g_orderSkips[sl.number];
+                k.count = sl.count;
+                k.dead = sl.dead;
+                k.fruitless = std::clamp(sl.fruitless, 0, OrderPark::kMaxFruitless);
+                k.level = sl.level;
+                k.done = sl.done;
+                k.failed = sl.failed;
+                k.untilDone = sl.untilDone;
+                k.until = OrderPark::untilFromLeft(static_cast<uint32_t>(sl.left), static_cast<uint32_t>(now));
             }
         }
         std::fclose(f);
@@ -4235,8 +4243,9 @@ namespace
             {
                 const unsigned long left = OrderPark::leftMs(
                     OrderPark::State{static_cast<uint32_t>(k.until), k.fruitless}, static_cast<uint32_t>(now));
-                std::fprintf(f, "%d %d %d %d %d %lu %d %d %d\n", number, k.count, k.level, k.done, k.failed, left,
-                             k.untilDone, k.dead, k.fruitless);
+                const long long endUnix = SkipLine::endUnix(left, static_cast<long long>(std::time(nullptr)));
+                std::fprintf(f, "%d %d %d %d %d %lu %d %d %d %lld\n", number, k.count, k.level, k.done, k.failed, left,
+                             k.untilDone, k.dead, k.fruitless, endUnix);
             }
             std::fclose(f);
         }
@@ -4348,8 +4357,8 @@ namespace
         OrderPark::State park{static_cast<uint32_t>(k.until), k.fruitless};
         OrderPark::onSkip(park, static_cast<uint32_t>(now));
         k.fruitless = park.fruitless;
-        const bool longer = parkedUntil != 0 && static_cast<int>(now - parkedUntil) < 0 &&
-                            static_cast<int32_t>(static_cast<uint32_t>(parkedUntil) - park.until) > 0;
+        const bool longer = OrderPark::keepLonger(static_cast<uint32_t>(parkedUntil), park.until,
+                                                  static_cast<uint32_t>(now));
         k.until = longer ? parkedUntil : static_cast<DWORD>(park.until);
         k.level = HeroProfile::current().level;
         k.done = g_questsDone;
@@ -4395,8 +4404,12 @@ namespace
         }
         OrderSkip& k = g_orderSkips[number];
         DeadGoal::State st{k.until, k.untilDone, k.dead};
+        const DWORD parkedUntil = k.until;
         const DeadGoal::Result r = DeadGoal::decide(number, now, lastAt, st);
-        k.until = st.until;
+        // Never shorten a park already longer (OrderPark's 6 h and 24 h).
+        k.until = OrderPark::keepLonger(static_cast<uint32_t>(parkedUntil), st.until, static_cast<uint32_t>(now))
+                      ? parkedUntil
+                      : static_cast<DWORD>(st.until);
         k.untilDone = st.untilDone; // the hours, not the 45-min cap's «back after 3 quests done»
         k.dead = st.dead;
         g_skipsDirty = true;
@@ -5765,9 +5778,12 @@ namespace
                 orderSkip(g.number, now,
                           "followed 45 min with no quest done (the cap, whatever else; back after 3 other quests or 2 h)");
                 OrderSkip& k = g_orderSkips[g.number];
-                k.until = now + 7200000;
-                k.until = k.until ? k.until : 1;
-                k.untilDone = g_questsDone + 3;
+                // The cap's 2 h, unless OrderPark or deadGoal already parked it longer (never shortened).
+                uint32_t capUntil = static_cast<uint32_t>(k.until);
+                if (OrderPark::capPark(capUntil, k.untilDone, static_cast<uint32_t>(now), g_questsDone))
+                {
+                    k.until = static_cast<DWORD>(capUntil);
+                }
             }
             static DWORD s_capsWritten = 0;
             if (g_capsDirty || now - s_capsWritten > 60000)
@@ -7829,8 +7845,8 @@ namespace
                 LOG("AutoAttack: no way found to tile {},{} ({:.0f} tiles, time {}): left {} min", static_cast<int>(x / kTileSize),
                     static_cast<int>(y / kTileSize), d / kTileSize, times, kNoWayMs[times - 1] / 60000);
                 blockTile(key, now + kNoWayMs[times - 1], std::format("no way found (time {})", times).c_str());
-                // A goal on land the net does not cover and the agent's map does not reach, given up twice: parked 6 h,
-                // 12 h, then 24 h (NoNodeGoal), the surface only. Let go sooner by noNodeLiftPass.
+                // A goal on land the net does not cover and the agent's map does not reach, given up three times: parked
+                // 1 h, 6 h, then 24 h (NoNodeGoal), the surface only. Let go sooner by noNodeLiftPass.
                 if (const int layer = *(reinterpret_cast<const uint8_t*>(self) + 0x24); layer == 0)
                 {
                     const int gtx = static_cast<int>(x / kTileSize), gty = static_cast<int>(y / kTileSize);

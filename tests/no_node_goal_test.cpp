@@ -22,21 +22,21 @@ static int g_failed = 0;
 
 static constexpr uint32_t kMinMs = 60000u;
 
-// A giver across the water: net read, 667 tiles from the nearest node, no map near, blocked twice, the hero's portals 0x2bf.
+// A giver across the water: net read, 667 tiles from the nearest node, no map near, blocked three times, the hero's portals 0x2bf.
 static Evidence farGoal()
 {
     Evidence e;
     e.netRead = true;
     e.nodeGap = 667;
     e.mapKnownNear = false;
-    e.locks = 2;
+    e.locks = 3;
     e.portals = 0x2bf;
     return e;
 }
 
 int main()
 {
-    // 1. Unreachable needs the net read, a gap over kReach, no map near and two locks, each on its own.
+    // 1. Unreachable needs the net read, a gap over kReach, no map near and three locks, each on its own.
     {
         CHECK(unreachable(farGoal()));
         Evidence e = farGoal();
@@ -57,11 +57,11 @@ int main()
         e.nodeGap = -1;
         CHECK(!unreachable(e));
     }
-    // 2. The park grows 6 h, 12 h, 24 h and stays there; never parked twice at once.
+    // 2. The park grows 1 h, 6 h, 24 h and stays there; never parked twice at once.
     {
         State s;
         uint32_t now = 1000;
-        const uint32_t want[] = {360, 720, 1440, 1440, 1440};
+        const uint32_t want[] = {60, 360, 1440, 1440, 1440};
         for (int i = 0; i < 5; ++i)
         {
             const Verdict v = decide(farGoal(), s);
@@ -81,7 +81,7 @@ int main()
     {
         State s;
         Evidence e = farGoal();
-        e.locks = 1;
+        e.locks = 2;
         const Verdict v = decide(e, s);
         CHECK(!v.park && v.minutes == 0);
         apply(s, v, 5, 0);
@@ -119,6 +119,24 @@ int main()
         e.mapKnownNear = true;
         e.portals = 0xFFFFFFFFu;
         CHECK(!lifted(s, e, 1));
+    }
+
+    // 7. A later, shorter block does not cut a park short; an equal or longer one may; not parked: any block goes.
+    {
+        State s;
+        CHECK(!keepsPark(s, 100));
+        apply(s, decide(farGoal(), s), 5000, 0x2bf);   // 1 h
+        CHECK(keepsPark(s, 5000 + 10 * kMinMs));
+        CHECK(keepsPark(s, s.until - 1));
+        CHECK(!keepsPark(s, s.until));
+        CHECK(!keepsPark(s, s.until + 1));
+        release(s);
+        CHECK(!keepsPark(s, 5000 + 10 * kMinMs));
+        // across the tick count's wrap
+        State w;
+        apply(w, decide(farGoal(), w), 0xFFFFF000u, 0);
+        CHECK(keepsPark(w, 0xFFFFF000u + 30 * kMinMs));
+        CHECK(!keepsPark(w, w.until + 5));
     }
 
     if (g_failed)
