@@ -10,10 +10,12 @@ namespace QuestKindRules
 {
     enum class Kind { Unknown, Talk, Kill, Fetch, Escort, Go };
 
-    // A letter (any char above ASCII counts: the journal's accents), for the start of a word.
+    // A letter (ASCII or accented Latin-1 / Latin Extended-A/B: the journal's accents), for the start of a word.
+    // The opening marks «, », ¿, ¡ and the typographic quotes and dashes are not letters (review 21-12, N1).
     inline bool isLetter(wchar_t c)
     {
-        return c >= 0x80 || (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+        return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+               (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7);
     }
 
     // A word of the list starts a word of the text (not inside one: «vence» in «convence», «trae» in «distrae»,

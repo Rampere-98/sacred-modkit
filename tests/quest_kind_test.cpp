@@ -36,6 +36,10 @@ int main()
     CHECK(classify(L"escolta a la mujer hasta su marido") == Kind::Escort);
     CHECK(classify(L"habla con el herrero") == Kind::Talk);
     CHECK(classify(L"nada que ver") == Kind::Unknown);
+    CHECK(classify(L"¡mata a los bandidos!") == Kind::Kill);                 // an opening mark is not a letter
+    CHECK(classify(L"«trae su hacha»") == Kind::Fetch);
+    CHECK(classify(L"—busca al jefe") == Kind::Fetch);
+    CHECK(classify(L"átrae el ruido") == Kind::Unknown);                    // an accented letter still blocks a match
     if (g_failed)
     {
         std::printf("quest_kind_test: %d failed\n", g_failed);
