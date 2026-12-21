@@ -8587,8 +8587,12 @@ namespace
             {
                 return -1.0f;   // over the budget of this pass: worked out on the next
             }
-            ++asks;
-            return walkTilesBetween(ax, ay, bx, by);
+            const float walk = walkTilesBetween(ax, ay, bx, by);
+            if (walk == -1.0f)
+            {
+                ++asks;     // only the queries still to be worked out count: an answer kept is free (review 21-12, P4)
+            }
+            return walk;
         };
         bool anyPending = false;
         struct Settle
@@ -8684,9 +8688,17 @@ namespace
                 Portals::plan(htx, hty, px, py, skip, walk > 0.0f ? walk : 0.0, plan);
                 goals[n++] = {plan.through > 0.0 ? plan.through : plan.walk, static_cast<double>(fromPortal)};
             }
-            if (!pending && PortalJoin::wantsTrip(toPortal, goals, n))
+            if (!pending)
             {
-                return id;
+                // One line per weighing (at most one a minute for each portal), whatever it decides (review 21-12, P4).
+                const PortalJoin::Tally gain = PortalJoin::tally(goals, n);
+                const bool go = PortalJoin::wantsTrip(toPortal, goals, n);
+                LOG("AutoAttack: portal {} weighed: {} of {} places gain {:.0f} tiles in all, {:.0f} tiles to walk there: {}",
+                    id, gain.count, n, gain.saved, toPortal, go ? "worth a trip" : "not worth a trip");
+                if (go)
+                {
+                    return id;
+                }
             }
         }
         return -1;

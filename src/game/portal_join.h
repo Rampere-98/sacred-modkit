@@ -45,6 +45,32 @@ namespace PortalJoin
         double viaPortal = 0.0;     // tiles from the candidate portal to the place
     };
 
+    // The places that gain enough from the portal and what they gain in all (tiles); for wantsTrip and the log.
+    struct Tally
+    {
+        int count = 0;
+        double saved = 0.0;
+    };
+
+    inline Tally tally(const Goal* goals, int n)
+    {
+        Tally t;
+        if (!goals)
+        {
+            return t;
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const double gain = goals[i].viaJoined - goals[i].viaPortal;
+            if (gain >= kMinSavingTiles && goals[i].viaPortal <= kShare * goals[i].viaJoined)
+            {
+                ++t.count;
+                t.saved += gain;
+            }
+        }
+        return t;
+    }
+
     // `walkToPortal`: tiles on foot from the hero (or from his nearest joined portal) to the candidate.
     // True: go and join it now (the caller checks: no deadline running, no fight, the hero in the level band of the
     // goals, the portal not tried twice, the way there known).
@@ -54,17 +80,7 @@ namespace PortalJoin
         {
             return false;
         }
-        int count = 0;
-        double saved = 0.0;
-        for (int i = 0; i < n; ++i)
-        {
-            const double gain = goals[i].viaJoined - goals[i].viaPortal;
-            if (gain >= kMinSavingTiles && goals[i].viaPortal <= kShare * goals[i].viaJoined)
-            {
-                ++count;
-                saved += gain;
-            }
-        }
-        return count >= kMinGoals && saved >= kPays * walkToPortal;
+        const Tally t = tally(goals, n);
+        return t.count >= kMinGoals && t.saved >= kPays * walkToPortal;
     }
 } // namespace PortalJoin

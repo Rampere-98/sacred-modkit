@@ -59,6 +59,13 @@ int main()
     CHECK(!wantsTrip(800, three, 3));               // 1500 < 2 x 800
     CHECK(!wantsTrip(0, three, 3));
     CHECK(!wantsTrip(100, nullptr, 3));
+    // tally(): what the log reports
+    CHECK(tally(three, 3).count == 3);
+    CHECK(tally(three, 3).saved == 1500.0);
+    CHECK(tally(half, 3).count == 0);               // 300 gained but 70 % of the old way
+    CHECK(tally(small, 4).count == 0 && tally(small, 4).saved == 0.0);
+    CHECK(tally(nullptr, 3).count == 0);
+    CHECK(tally(three, 0).count == 0);
     if (g_failed)
     {
         std::printf("%d check(s) failed\n", g_failed);
