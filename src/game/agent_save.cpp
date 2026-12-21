@@ -71,6 +71,7 @@ namespace
     std::atomic<bool> g_reloadWanted{false};  // the hero's health read 0 since (a death the edge missed, lain in)  // ... and it was a save (the hero stays in the world, so a death still counts)
     unsigned g_generation = 0;  // each load and each save asked for
     std::atomic<unsigned> g_loads{0};   // each load asked for
+    std::atomic<unsigned> g_newGames{0};    // each new game begun from the start menu (a new hero)
     int g_sub = 0;              // the event's kind for the window's thread
     uint8_t g_causes = 0;       // SavePace::Cause bits of the save wanted (what asked for it)
     bool g_reloadEarlier = false;   // the last save holds the jam: the save before it is loaded instead
@@ -579,6 +580,11 @@ unsigned AgentSave::generation()
     return g_generation;
 }
 
+unsigned AgentSave::newGames()
+{
+    return g_newGames.load();
+}
+
 namespace
 {
     // A quest, a visit or a level asks for a save. Not the journal first read after a load (seen live: A4 saved 22 s
@@ -701,6 +707,12 @@ bool AgentSave::newGameFromMenu(int gameClass)
         {
             LOG("AgentSave: a new game: the quests' 45 min clocks forgotten");
         }
+        // And the portals gone out of the way to (AutoAttack's SacredBild-portals.txt): the new hero has joined none
+        const std::wstring portals = g_deathsPath.substr(0, g_deathsPath.find_last_of(L"\\/") + 1) + L"SacredBild-portals.txt";
+        if (DeleteFileW(portals.c_str()))
+        {
+            LOG("AgentSave: a new game: the portal trips made before forgotten");
+        }
     }
     // The two functions where block S 10 has them, else the clicks as before.
     static const uint8_t kStartSig[] = {0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x6A, 0xFF, 0x68};
@@ -722,6 +734,7 @@ bool AgentSave::newGameFromMenu(int gameClass)
         return false;
     }
     g_newClass = gameClass;
+    ++g_newGames;
     Inject::call(&beginNewGame, nullptr);
     return true;
 }

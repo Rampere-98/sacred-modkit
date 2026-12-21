@@ -8543,6 +8543,15 @@ namespace
             std::fclose(f);
         }
     }
+    // A try given back (the trip left for a deadline or an escort, or the portal joined): review 21-12, P1.
+    void giveBackDedicatedTry(int id, bool all)
+    {
+        if (id >= 0 && id < Portals::kCount && g_dedicatedTries[id])
+        {
+            g_dedicatedTries[id] = all ? uint8_t{0} : static_cast<uint8_t>(g_dedicatedTries[id] - 1);
+            writeDedicatedTries();
+        }
+    }
     int dedicatedJoinPortal(DWORD now, int htx, int hty, uint32_t skip)
     {
         static DWORD s_nextAt = 0;
@@ -8556,6 +8565,15 @@ namespace
         if (!g_dedicatedTriesRead)
         {
             readDedicatedTries();
+        }
+        // The tries belong to the hero: a new game begun from the menu (AgentSave deletes the file) starts them again
+        // (review 21-12, P1: the copy's file outlived the hero, and the next hero never joined portals 10 and 11).
+        static unsigned s_newGames = AgentSave::newGames();
+        if (s_newGames != AgentSave::newGames())
+        {
+            s_newGames = AgentSave::newGames();
+            std::fill(std::begin(g_dedicatedTries), std::end(g_dedicatedTries), uint8_t{0});
+            LOG("AutoAttack: a new game: the trips made to join portals are counted again");
         }
         if (Whereabouts::area().shutIn ||
             std::any_of(g_questBook.begin(), g_questBook.end(),
@@ -8711,6 +8729,7 @@ namespace
             {
                 LOG("AutoAttack: portal {} joined at {},{} (the hero's portals {:x})", from, htx, hty, Portals::joined());
                 remember("activa un portal");
+                giveBackDedicatedTry(from, true);   // joined: no try is owed any more
                 Portals::disarm();
                 g_portalTrip.onTileSince = 0;
                 g_portalTrip.goal = ~0ull;  // the goal weighed again with this portal
@@ -8726,6 +8745,7 @@ namespace
                 {
                     --g_portalJoinTries[from];
                 }
+                giveBackDedicatedTry(from, false);   // the file's try too (review 21-12, P1)
                 g_portalLeftUntil[from] = now + 300000;
                 Portals::disarm();
                 g_portalTrip.onTileSince = 0;

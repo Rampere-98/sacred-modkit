@@ -49,6 +49,8 @@ namespace AgentSave
     unsigned generation();
     // Counted up at each load asked for (not the saves).
     unsigned loads();
+    // Counted up at each new game begun from the start menu (another hero: what a copy kept for one is not the next's).
+    unsigned newGames();
     // Deaths since this copy's slot was last written: the same game loaded again and again (kept across the loads).
     int deathsSinceSave();
 
