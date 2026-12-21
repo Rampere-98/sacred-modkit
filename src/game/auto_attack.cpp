@@ -12240,6 +12240,18 @@ static void watchStuck(DWORD now, const cCreature* self)
         {
             LOG("AgentStuck: 5 min in one place (layer {}): the last save loaded", reinterpret_cast<const uint8_t*>(self)[0x24]);
         }
+        static DWORD s_holdParkedFor = 0;
+        if (verdict == StuckReload::Verdict::Hold && s_holdParkedFor != s_since)
+        {
+            // The spot, not the save, is the fault: the goal that leads here is parked (OrderPark: 30 min, 2 h, 6 h,
+            // 24 h) and the place shunned like a stuck death spot, so the next goal takes another way. Once a jam.
+            s_holdParkedFor = s_since;
+            AgentSave::noteStuckSpot(static_cast<int>(self->x / kTileSize), static_cast<int>(self->y / kTileSize));
+            if (!g_questBook.empty() && g_questBook.front().number > 0)
+            {
+                orderSkip(g_questBook.front().number, now, "stuck 5 min at a spot that cost loads already (hold)");
+            }
+        }
     }
     if (now - s_since < 150000)
     {

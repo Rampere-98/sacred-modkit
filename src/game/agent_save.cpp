@@ -72,12 +72,6 @@ namespace
     std::atomic<unsigned> g_loads{0};   // each load asked for
     int g_sub = 0;              // the event's kind for the window's thread
     uint8_t g_causes = 0;       // SavePace::Cause bits of the save wanted (what asked for it)
-    // Where stuck reloads were made in this process (tiles): a spot that cost two loads is the cause, not the save.
-    struct ReloadSpot
-    {
-        int32_t x, y;
-    };
-    std::vector<ReloadSpot> g_reloadSpots;
     bool g_reloadEarlier = false;   // the last save holds the jam: the save before it is loaded instead
     MemWarn::Window g_memWindow{};      // the last three free address space readings (MB)
     DWORD g_memWaitSince = 0;           // since when the readings ask for a close
@@ -791,6 +785,10 @@ void AgentSave::onFrame()
             g_reloadEarlier = false;
             if (restoreBackup())
             {
+                // The place counts for StuckReload as for any stuck load (kept across a close, 30 min).
+                g_stuckSpots.push_back({static_cast<int>(hero->x / 53.66563), static_cast<int>(hero->y / 53.66563),
+                                        std::time(nullptr)});
+                writeDeaths();
                 LOG("AgentSave: stuck with the last save made inside the jam: the save before it loaded");
                 load(now, "stuck in one place, the last save made inside the jam: the save before it");
                 return;
@@ -1199,6 +1197,14 @@ void AgentSave::restartClean(const char* why)
     MapMemory::save(now, 1);
 }
 
+void AgentSave::noteStuckSpot(int tileX, int tileY)
+{
+    const std::time_t at = std::time(nullptr);
+    std::erase_if(g_stuckSpots, [at](const DeathSpot& d) { return at - d.at >= 1800; });
+    g_stuckSpots.push_back({tileX, tileY, at});
+    writeDeaths();
+}
+
 StuckReload::Verdict AgentSave::reloadStuck(uint32_t stuckMs, bool legitWait)
 {
     const DWORD now = GetTickCount();
@@ -1213,7 +1219,9 @@ StuckReload::Verdict AgentSave::reloadStuck(uint32_t stuckMs, bool legitWait)
     facts.stuckMs = stuckMs;
     facts.sinceSaveMs = g_haveSaved ? now - g_lastSaveAt : StuckReload::kNever;
     facts.legitWait = legitWait;
-    for (const ReloadSpot& spot : g_reloadSpots)
+    // The places of stuck loads (and holds) of the last 30 min, kept across a close (SacredBild-deaths.txt): counted
+    // where the load is made, not here, so a wanted load that never happens (no save file) counts nothing.
+    for (const DeathSpot& spot : g_stuckSpots)
     {
         facts.reloadsHere += std::abs(spot.x - tx) <= 20 && std::abs(spot.y - ty) <= 20 ? 1u : 0u;
     }
@@ -1229,11 +1237,6 @@ StuckReload::Verdict AgentSave::reloadStuck(uint32_t stuckMs, bool legitWait)
     case StuckReload::Verdict::Reload:
     case StuckReload::Verdict::ReloadEarlier:
         g_reloadEarlier = verdict == StuckReload::Verdict::ReloadEarlier;
-        if (g_reloadSpots.size() >= 64)
-        {
-            g_reloadSpots.erase(g_reloadSpots.begin());
-        }
-        g_reloadSpots.push_back({tx, ty});
         g_reloadWanted = true;
         break;
     case StuckReload::Verdict::CloseToRestart:

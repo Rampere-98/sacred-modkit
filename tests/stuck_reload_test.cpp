@@ -74,6 +74,14 @@ int main()
         CHECK(decide(facts(5 * MIN, 79 * S, 2)) == Verdict::Hold);   // even with a save in the jam: the spot is the cause
     }
 
+    // 6b. A spot that cost four loads is not waited on again: the save before it at once (review S1).
+    {
+        CHECK(decide(facts(5 * MIN, 400 * S, 4)) == Verdict::ReloadEarlier);
+        CHECK(decide(facts(5 * MIN, 400 * S, 2)) == Verdict::Hold);
+        CHECK(decide(facts(25 * MIN, 400 * S, 3)) == Verdict::ReloadEarlier);
+        CHECK(decide(facts(5 * MIN, 400 * S, 3)) == Verdict::Hold);
+    }
+
     // 7. The 18 real reloads, with the facts as they were (stuck 300 s; seconds since the last save; reloads at the
     //    spot earlier in the process; starved only for the two before a crash).
     {
@@ -91,10 +99,10 @@ int main()
             {"A4 07:45", 409, 1, false, Verdict::Reload},
             {"A4 07:51", 740, 2, false, Verdict::Hold},           // was the 3rd load of the same save
             {"A4 12:52", 218, 3, false, Verdict::Hold},
-            {"A4 12:57", 548, 4, false, Verdict::Hold},
-            {"A4 13:03", 878, 5, false, Verdict::Hold},
-            {"A4 17:38", 513, 6, false, Verdict::Hold},
-            {"A4 18:52", 731, 7, false, Verdict::Hold},
+            {"A4 12:57", 548, 4, false, Verdict::ReloadEarlier},
+            {"A4 13:03", 878, 5, false, Verdict::ReloadEarlier},
+            {"A4 17:38", 513, 6, false, Verdict::ReloadEarlier},
+            {"A4 18:52", 731, 7, false, Verdict::ReloadEarlier},
             {"A4 04:06", 383, 0, true, Verdict::CloseToRestart},  // 2990,2710: 5 s before the c0000005
             // A5
             {"A5 16:24", 299, 0, false, Verdict::ReloadEarlier},  // 2521,2117, saved 24 s after the talk, jam 24 s on
@@ -102,9 +110,9 @@ int main()
             {"A5 17:12", 601, 1, false, Verdict::Reload},
             {"A5 17:17", 931, 2, false, Verdict::Hold},
             {"A5 18:31", 609, 3, false, Verdict::Hold},
-            {"A5 08:17", 291, 4, false, Verdict::Hold},
-            {"A5 08:22", 621, 5, false, Verdict::Hold},
-            {"A5 08:28", 951, 6, false, Verdict::Hold},
+            {"A5 08:17", 291, 4, false, Verdict::ReloadEarlier},
+            {"A5 08:22", 621, 5, false, Verdict::ReloadEarlier},
+            {"A5 08:28", 951, 6, false, Verdict::ReloadEarlier},
             {"A5 19:51", 623, 0, true, Verdict::CloseToRestart},  // 2762,1645: 20 bad_alloc in the minute before
         };
         int reloads = 0, earlier = 0, holds = 0, closes = 0;
@@ -121,11 +129,11 @@ int main()
             holds += v == Verdict::Hold;
             closes += v == Verdict::CloseToRestart;
         }
-        // Before: 18 loads of the last save. Now: 2 of it, 3 of the save before it, 11 held (6 of the 8 repeats
-        // among them), 2 closes before a crash.
+        // Before: 18 loads of the last save. Now: 2 of it, 10 of the save before it (3 at once, 7 from the fourth load
+        // at one spot on), 4 held, 2 closes before a crash.
         CHECK(reloads == 2);
-        CHECK(earlier == 3);
-        CHECK(holds == 11);
+        CHECK(earlier == 10);
+        CHECK(holds == 4);
         CHECK(closes == 2);
     }
 

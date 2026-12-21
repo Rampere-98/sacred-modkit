@@ -28,6 +28,7 @@ namespace StuckReload
     constexpr uint32_t kLegitWaitMs = 10u * 60u * 1000u;    // a talk, a trade or a fight holds the reload up to here
     constexpr uint32_t kHoldMaxMs = 20u * 60u * 1000u;      // a Hold gives way to ReloadEarlier at 20 min
     constexpr uint32_t kSpotLimit = 2;                      // reloads at one spot before the spot is the suspect
+    constexpr uint32_t kSpotCloseAfter = 4;                 // loads at one spot: no more holds, the save before it at once
     constexpr uint32_t kNever = 0xFFFFFFFFu;                // sinceSaveMs: no save made in this process
 
     struct Facts
@@ -61,6 +62,11 @@ namespace StuckReload
         }
         if (f.reloadsHere >= kSpotLimit)
         {
+            // A hold buys the caller time to park the goal; a spot that cost four loads is not waited on again.
+            if (f.reloadsHere >= kSpotCloseAfter)
+            {
+                return Verdict::ReloadEarlier;
+            }
             return f.stuckMs < kHoldMaxMs ? Verdict::Hold : Verdict::ReloadEarlier;
         }
         return saveInJam(f) ? Verdict::ReloadEarlier : Verdict::Reload;
