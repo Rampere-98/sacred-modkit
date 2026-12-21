@@ -61,6 +61,8 @@ namespace Gear
     void setHirelings(int count);
     // The backpack has no room left (whatever the trips setting): the agent leaves items lying.
     bool packFull();
+    // Not one square of the backpack is free (packFull is only «no room for 2x2»): an item picked up now is lost.
+    bool packFullNow();
     // A better piece lies on the ground (id) and the backpack is full: Gear drops the worst piece it would sell anyway,
     // if one is worse (never a rune, a quest item, a set piece, a potion or what the hero can still use), and the
     // piece lying about is taken. The ask is kept 4 s.

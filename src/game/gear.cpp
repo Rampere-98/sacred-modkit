@@ -1949,6 +1949,7 @@ namespace
     // selling is on whatever the menu says, and once nothing more is sold or bought the shop is closed.
     std::atomic<bool> g_full{false};
     std::atomic<bool> g_nearFull{false};    // under 15 % of the backpack's squares free: a trip before it is full
+    std::atomic<int> g_packFreeCells{-1};   // the backpack's free squares at the last pass, -1 not read yet
     std::atomic<bool> g_tripShop{false};    // the shop open now is the trip's
     std::atomic<bool> g_tripDone{false};    // the trip's shop has nothing more: to be closed
     std::atomic<bool> g_tripLeftFull{false};    // the trip over with the backpack still full
@@ -5765,6 +5766,10 @@ namespace
                 g_slotsDue = g_calm && !shop && g_settings.weaponSlots;
             }
             g_full = packFull(pack);
+            {
+                int packCells = 0;
+                g_packFreeCells = freeCellsOf(pack, &packCells);
+            }
             g_nearFull = packNearlyFull(pack);
             g_healing = countHealing(pack);
             g_idleWorks = acted ? 0 : g_idleWorks + 1;
@@ -6044,6 +6049,11 @@ void Gear::noTripFor(unsigned long ms)
 bool Gear::packFull()
 {
     return g_ready && g_full;
+}
+
+bool Gear::packFullNow()
+{
+    return g_ready && g_packFreeCells.load() == 0;
 }
 
 int Gear::foreignRunes()

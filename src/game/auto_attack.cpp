@@ -16,6 +16,7 @@
 #include "game/quest_order_rules.h"
 #include "game/skip_line.h"
 #include "game/stuck_reload.h"
+#include "game/trip_gate.h"
 #include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
@@ -9194,7 +9195,25 @@ namespace
             // layer: the lines below say which), while its map kept three merchants 300 tiles off). It walks to the tile
             // where a shop once opened; the merchant is in the list by then and the trip goes on as always.
             // The same for a full backpack or pieces taken out to sell (not a near full one: the quests first).
-            if (Gear::needsLongTrip())
+            // A quest that fails if left (tier 2) within 60 tiles, 3 potions or more and a square still free: the trip waits
+            // (1302 «El Torneo», A4 2026-12-16: out of the arena for a merchant 178 tiles off, the deadline lost).
+            bool tripWaits = false;
+            if (!g_questBook.empty() && Gear::needsLongTrip())
+            {
+                const QuestGoal& gate = goalWalked();
+                const double gateTiles =
+                    std::hypot(static_cast<double>(gate.x - self->x), static_cast<double>(gate.y - self->y)) / kTileSize;
+                tripWaits = TripGate::longTripWaits(gate.tier, gateTiles, Gear::healingLeft(), Gear::packFullNow());
+                static DWORD s_tripWaitTold = 0;
+                if (tripWaits && now - s_tripWaitTold > 300000)
+                {
+                    s_tripWaitTold = now ? now : 1;
+                    LOG("AutoAttack: the long trip to a merchant waits: quest {} (tier {}) is {:.0f} tiles off, {} potions left, "
+                        "a square of the backpack still free",
+                        gate.number, gate.tier, gateTiles, Gear::healingLeft());
+                }
+            }
+            if (Gear::needsLongTrip() && !tripWaits)
             {
                 static std::unordered_map<uint64_t, DWORD> s_remFailedAt;
                 static uint64_t s_remKey = 0;
