@@ -1012,8 +1012,12 @@ void AgentSave::onFrame()
     // Not shut in a closed area (the stuck solver, 2026-11-14: A3 saved at 12:23, 13:21 and 13:31 inside the cave
     // 2.3 at 4043..4091 x 70..122 and could not leave it: every load, every 5-min stuck reload and every death put it
     // back there, 2 hours). A save is made where a way on is known: outside.
-    const bool shutIn = Whereabouts::area().valid && Whereabouts::area().shutIn;
-    const bool allowed = canSave() && !shutIn;
+    const Whereabouts::Area& where = Whereabouts::area();
+    const bool shutIn = where.valid && where.shutIn;
+    // «No verdict» (checked: Whereabouts sets valid with tiles <= 1): the hero's own tile is no walkable tile for the
+    // tile test, an object's edge; a save there is a trap (A4 07:38:43: the loads came back to it, 15 times in 2 copies).
+    const bool noVerdict = where.valid && where.tiles <= 1;
+    const bool allowed = canSave() && !shutIn && !noVerdict;
     // Not with the potions gone and the gold to buy them (the stuck solver, 2026-11-16: A8 wrote GAME17 at 06:52:08 with
     // none, in the middle of a zone of 15-25 levels; every load put it back there dry and it died 22 times in 43 min;
     // 35 of the 80 deaths of A1, A3, A6 and A8 came within 4 min of the previous one): the merchant first, the save
@@ -1058,7 +1062,7 @@ void AgentSave::onFrame()
         if (now - s_heldToldAt > 60000)
         {
             s_heldToldAt = now;
-            LOG("AgentSave: the save waits ({})", health <= 0 ? "the hero is down" : shutIn ? "shut in a closed area" : !allowed ? "the game does not allow it now"
+            LOG("AgentSave: the save waits ({})", health <= 0 ? "the hero is down" : shutIn ? "shut in a closed area" : noVerdict ? "standing at an object's edge (no verdict)" : !allowed ? "the game does not allow it now"
                                                                                            : "a fight under way");
         }
         return;

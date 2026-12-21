@@ -4,6 +4,7 @@
 #include "game/click_walk.h"
 #include "game/hero_profile.h"
 #include "game/route_net.h"
+#include "game/step_rule.h"
 #include "game/world_tiles.h"
 #include <queue>
 #include "game/frame_hooks.h"
@@ -2463,7 +2464,9 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
                 continue;
             }
             const int n = index(nx, ny);
-            if (!step[n] || (d >= 4 && (!step[index(nx, y)] || !step[index(x, ny)])))
+            // A diagonal needs both sides walkable, but out of the start tile (A4/A5: 2884,1462, walled on its four sides).
+            if (!step[n] || (d >= 4 && !StepRule::diagonalOk(step[index(nx, y)] != 0, step[index(x, ny)] != 0,
+                                                              cell == startCell)))
             {
                 continue;
             }
