@@ -4379,6 +4379,11 @@ namespace
     }
     void orderSkip(int32_t number, DWORD now, const char* why)
     {
+        // The goal skipped is no longer the one followed (review R3: a stale number would be skipped again by a hold).
+        if (number == g_followedGoal)
+        {
+            g_followedGoal = 0;
+        }
         if (!g_skipsRead)
         {
             readSkips(now);
@@ -5854,6 +5859,10 @@ namespace
                 "place {})",
                 std::max(1, heroLevel - kBandBelow), heroLevel + kBandAbove, g.number, g.cost, g.rank + 1,
                 g.way / kTileSize, bandFirst + 1);
+        }
+        if (s_keptNumber != g.number)
+        {
+            Gear::questRoomReset();     // a new goal: the room made for a quest item lying about starts over (review R5)
         }
         s_keptNumber = g.number;
         g_followedGoal = g.number;
@@ -12277,8 +12286,9 @@ static void watchStuck(DWORD now, const cCreature* self)
             // 24 h) and the place shunned like a stuck death spot, so the next goal takes another way. Once a jam.
             s_holdParkedFor = s_since;
             AgentSave::noteStuckSpot(static_cast<int>(self->x / kTileSize), static_cast<int>(self->y / kTileSize));
-            // The goal the hero follows (kept through a GoalHold), not the book's first, and only when it is on a quest.
-            if (g_intent == Intent::Quest && g_followedGoal > 0)
+            // The goal the hero follows (kept through a GoalHold), not the book's first, and only when it is on a quest
+            // and not on a detour (the jam is then the stop-over's, not the order's goal: review R3).
+            if (g_intent == Intent::Quest && g_followedGoal > 0 && !g_detouring)
             {
                 orderSkip(g_followedGoal, now, "stuck 5 min at a spot that cost loads already (hold)");
             }

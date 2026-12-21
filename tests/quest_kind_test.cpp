@@ -25,6 +25,9 @@ int main()
     CHECK(classify(L"mata a los bandidos del campamento") == Kind::Kill);
     CHECK(classify(L"prepárate para la lucha") == Kind::Kill);               // a noun alone still reads as a fight
     CHECK(classify(L"mata al jefe y trae su cabeza") == Kind::Kill);         // a strong kill word wins
+    CHECK(classify(L"busca al jefe y lucha contra él") == Kind::Kill);       // a conjugated fight verb wins over «busca»
+    CHECK(classify(L"busca el hacha y trae su empuñadura") == Kind::Fetch);  // no fight verb: still a fetch
+    CHECK(classify(L"find the chief and fight against him") == Kind::Kill);
     CHECK(classify(L"escolta a la mujer hasta su marido") == Kind::Escort);
     CHECK(classify(L"habla con el herrero") == Kind::Talk);
     CHECK(classify(L"nada que ver") == Kind::Unknown);

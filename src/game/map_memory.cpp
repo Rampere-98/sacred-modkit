@@ -2379,9 +2379,12 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
                         std::max(std::abs(ax - toX), std::abs(ay - toY)) > 1)
                     {
                         uint8_t& v = step[static_cast<size_t>(ay - y0) * w + (ax - x0)];
-                        if (v)
+                        // A 1 is a tile barred by the tile test alone (a house front: the loop below makes it 40 or 0
+                        // by whether a door opens it): it is not raised to 60 here, which would make it walkable (R2).
+                        const bool centre = ox == 0 && oy == 0;
+                        if (v && (centre || v > 1))
                         {
-                            v = (ox == 0 && oy == 0) ? 0 : std::max<uint8_t>(v, 60);
+                            v = centre ? 0 : std::max<uint8_t>(v, 60);
                             changed = true;
                             if (avoided)
                             {

@@ -2118,6 +2118,30 @@ namespace
         return true;
     }
 
+    // The count of pieces dropped for a quest item starts over once the item is in the backpack (review R5: it would
+    // otherwise stay at the cap for the item's whole life, and a second time lying about it would find no room made).
+    void forgetPickedQuestDrops(uint8_t* pack)
+    {
+        static DWORD s_sweptAt = 0;
+        const DWORD now = GetTickCount();
+        if (now - s_sweptAt < 5000)
+        {
+            return;
+        }
+        s_sweptAt = now;
+        const std::lock_guard lock(g_droppedLock);
+        if (g_questDrops.empty())
+        {
+            return;
+        }
+        eachItem(pack, [&](uint32_t id, int, int, int) {
+            if (g_questDrops.erase(id))
+            {
+                LOG("Gear: quest item {:x} picked up: its count of pieces dropped for room starts over", id);
+            }
+        });
+    }
+
     // Under 15 % of the squares free (the player, 2026-11-16: «muchos objetos se están dejando en el suelo [...] por falta
     // de espacio»): the trip to the merchant goes before the backpack is full, not after the loot is left lying.
     bool packNearlyFull(uint8_t* pack)
@@ -5683,6 +5707,7 @@ namespace
             // crashed 1.7 s on, at an address in no module): the master's and the smith's work waits 15 s past the
             // last attack.
             const bool calm = !AutoAttack::foughtWithin(15000);
+            forgetPickedQuestDrops(pack);
             // No master's or smith's window while a storage visit is on (A4, 2026-11-16: the master's window opened
             // 8 s after a piece came out of the chest, the chest's window half done).
             if (Act::may(Act::Kind::Storage) && storageStep(hero, pack))
@@ -5982,8 +6007,27 @@ int Gear::grade(uint32_t id, bool equipment)
 
 void Gear::wantRoomFor(uint32_t groundId)
 {
+    // A quest item that already had its 2 pieces dropped is not asked for again every pass (review R5: only noise).
+    {
+        const std::lock_guard lock(g_droppedLock);
+        const auto done = g_questDrops.find(groundId);
+        if (done != g_questDrops.end() && done->second >= kMaxQuestDrops)
+        {
+            return;
+        }
+    }
     g_roomFor = groundId;
     g_roomAskedAt = GetTickCount();
+}
+
+void Gear::questRoomReset()
+{
+    const std::lock_guard lock(g_droppedLock);
+    if (!g_questDrops.empty())
+    {
+        LOG("Gear: the goal changed: the counts of pieces dropped for a quest item start over");
+        g_questDrops.clear();
+    }
 }
 
 bool Gear::wasDropped(uint32_t id)

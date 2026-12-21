@@ -699,6 +699,14 @@ void AgentSave::onFrame()
         g_reloadEarlier = false;
         return;
     }
+    // Only the flag file or the restart's save got a copy that does not play saves and loads by itself this far: it
+    // attends that save alone (no periodic save, no load for a death or a jam: those are the player's; review 21-12, R1).
+    if (!saveLoad)
+    {
+        g_reloadWanted = false;
+        g_reloadEarlier = false;
+        g_failedQuest = false;
+    }
     // No save of a game played under a cheat the game does not keep in step itself (a test in a laboratory copy).
     if (Cheats::taints())
     {
@@ -715,7 +723,7 @@ void AgentSave::onFrame()
     // experience, 1 h 45 without a save: only a quest done asked for one). It waits for a calm moment as the others.
     {
         static DWORD s_periodAt = GetTickCount();
-        if (const DWORD now = GetTickCount(); now - s_periodAt > 600000)
+        if (const DWORD now = GetTickCount(); saveLoad && now - s_periodAt > 600000)
         {
             s_periodAt = now;
             // Only with experience gained since the last save or load (the agent study, 2026-11-23: A6 6.8 h in one
@@ -782,7 +790,7 @@ void AgentSave::onFrame()
         g_lastHealth = hero->health;
     }
     // The copy's own game, once in a game at start (a new one begun by AutoStart, then the saved one loaded over it).
-    if (!g_loadedOnce)
+    if (!g_loadedOnce && saveLoad)
     {
         if (now - g_inGameSince < 15000)
         {
@@ -865,7 +873,7 @@ void AgentSave::onFrame()
     const bool failedQuest = g_failedQuest.exchange(false);
     // Stuck in one place for minutes (AutoAttack's watchStuck): the last save, counted as a death (the stuck solver,
     // 2026-11-11: A3 35 min still on open ground, alive, after buying a horse).
-    if (g_reloadWanted.exchange(false) && slotFileExists())
+    if (saveLoad && g_reloadWanted.exchange(false) && slotFileExists())
     {
         // The last save was made inside the jam (StuckReload::saveInJam): the save before it, at once.
         if (g_reloadEarlier)
@@ -948,13 +956,13 @@ void AgentSave::onFrame()
     {
         s_noHealthSince = now;
     }
-    const bool lying = s_noHealthSince && now - s_noHealthSince > 20000;
+    const bool lying = saveLoad && s_noHealthSince && now - s_noHealthSince > 20000;
     if (lying)
     {
         s_noHealthSince = 0;
         LOG("AgentSave: the hero has lain with no health for 20 s: counted as a death");
     }
-    const bool died = (health <= 0 && g_lastHealth > 0) || failedQuest || lying;
+    const bool died = saveLoad && ((health <= 0 && g_lastHealth > 0) || failedQuest || lying);
     if (failedQuest)
     {
         LOG("AgentSave: a quest failed: counted as a death");

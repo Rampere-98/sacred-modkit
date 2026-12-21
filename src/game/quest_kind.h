@@ -36,6 +36,13 @@ namespace QuestKindRules
         }
         const bool fetch = hasAny(s, {L"trae", L"consígue", L"consigue", L"recupera", L"busca", L"encuentra", L"recoge",
                                       L"ve por", L"iré por", L"bring", L"find", L"fetch", L"retrieve", L"collect", L"get "});
+        // A fight verb with its target («Busca al jefe y lucha contra él») decides over «busca»: the boss is to be fought,
+        // not carried (review 21-12, R4). The bare nouns stay weak (15054: «preparar un combate»).
+        if (fetch && hasAny(s, {L"lucha contra", L"lucha con ", L"combate contra", L"pelea contra", L"luchar ", L"combatir ",
+                                L"pelear ", L"fight against", L"fight the ", L"fight him"}))
+        {
+            return Kind::Kill;
+        }
         if (fetch)
         {
             return Kind::Fetch;
