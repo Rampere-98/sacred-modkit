@@ -4178,7 +4178,8 @@ namespace
     // end tick of the last one counted (a block is counted once, not once a pass).
     int32_t g_holdFor = 0;
     int g_holdsInRow = 0;
-    DWORD g_holdUntil = 0;
+    DWORD g_holdUntil = 0, g_holdWindowAt = 0;
+    int g_holdDone = 0;
     // The skips kept beside the exe across the copy's restarts and installs (the coordinator, 2026-11-17: A3 went back
     // to 501 after the install of 12:07, its skip forgotten): SacredBild-skips.txt, a line a quest «number count level
     // done failed ms-left»; read on first use, written after a pass that changed them, removed by AgentSave on a new
@@ -4989,11 +4990,6 @@ namespace
             if (!fresh)
             {
                 g_orderBlocks.erase(p.number);  // a step done or nearer: not stuck on its way
-                if (g_holdFor == p.number)
-                {
-                    g_holdFor = 0;              // and its holds in a row start again
-                    g_holdsInRow = 0;
-                }
             }
             c.best = fresh || p.objectiveKey != c.objective ? p.distance : std::min(c.best, p.distance);
             c.objective = p.objectiveKey;
@@ -5770,26 +5766,31 @@ namespace
                 DWORD blockEnd = 0;
                 GoalHold::In in;
                 in.blockedLeftMs = goalBlockedLeftMs(prevGoal->x, prevGoal->y, now, &blockEnd);
-                in.newWayTiles = next.way > 0.0 ? next.way / kTileSize : -1.0;
+                // way is 0 when it was not worked out: the straight distance (x1.3) stands for it, not «unknown».
+                in.newWayTiles = next.way > 0.0 ? next.way / kTileSize
+                                                : (next.distance > 0.0 ? next.distance / kTileSize * 1.3 : -1.0);
                 in.newTier = next.tier;
                 in.newForced = forceQuest > 0 && next.number == forceQuest;
-                in.holdsInRow = g_holdFor == s_keptNumber ? g_holdsInRow : 0;
+                // A window a goal: 30 min, begun anew by a quest done; the holds in it are counted once a block.
+                if (g_holdFor != s_keptNumber || static_cast<int>(now - g_holdWindowAt) >= 1800000 || g_questsDone != g_holdDone)
+                {
+                    g_holdFor = s_keptNumber;
+                    g_holdWindowAt = now;
+                    g_holdsInRow = 0;
+                    g_holdUntil = 0;
+                    g_holdDone = g_questsDone;
+                }
+                in.holdsInRow = g_holdsInRow;
                 if (GoalHold::hold(in))
                 {
-                    if (g_holdFor != s_keptNumber)
+                    if (static_cast<int32_t>(blockEnd - g_holdUntil) > 5000)    // a block not counted yet
                     {
-                        g_holdFor = s_keptNumber;
-                        g_holdsInRow = 0;
-                        g_holdUntil = 0;
-                    }
-                    if (blockEnd != g_holdUntil)
-                    {
-                        g_holdUntil = blockEnd;     // one more block held, counted once
+                        g_holdUntil = blockEnd;
                         ++g_holdsInRow;
                         LOG("AutoAttack: quest {} blocked {} s more: held, not turning to {} ({:.0f} tiles, {} s away), "
-                            "time {}",
+                            "held {}/{}",
                             s_keptNumber, in.blockedLeftMs / 1000, next.number, in.newWayTiles,
-                            GoalHold::etaMs(in.newWayTiles) / 1000, g_holdsInRow);
+                            GoalHold::etaMs(in.newWayTiles) / 1000, g_holdsInRow, GoalHold::kMaxHoldsInRow);
                     }
                     // s_keptNumber stays: the goal is still the one followed, and the farming runs meanwhile.
                     g_detouring = false;
@@ -5830,11 +5831,6 @@ namespace
                 g.way / kTileSize, bandFirst + 1);
         }
         s_keptNumber = g.number;
-        if (g_holdFor != 0 && g_holdFor != g.number)
-        {
-            g_holdFor = 0;      // the order turned to another goal: the holds of the old one start again
-            g_holdsInRow = 0;
-        }
         // A hard cap (the coordinator, 2026-11-17: «ninguna meta seguida más de 45 min sin un paso de misión hecho,
         // pase lo que pase»; A3 501, A5 701, A6 1602 followed 09:10-10:43 and never skipped: the stall clock counts only
         // steps of the quest branch, under 30 s apart, away from the goal and with no new best distance, and shops,
@@ -7459,6 +7455,14 @@ namespace
                                      static_cast<uint32_t>(static_cast<int>(y / kTileSize) / 8);
         if (LoopGuard::goalDoorsBarred(s_goalDoors, doorGoalKey, now))
         {
+            // Told once a goal (counted in the test: grep "doors near its goal barred").
+            static uint64_t s_toldBarred = 0;
+            if (doorGoalKey != s_toldBarred)
+            {
+                s_toldBarred = doorGoalKey;
+                LOG("AutoAttack: the shut doors near its goal {},{} barred for an hour (twelve used in 30 min)",
+                    static_cast<int>(x / kTileSize), static_cast<int>(y / kTileSize));
+            }
             return false;
         }
         // Within 8 tiles of the goal first; then 30, a castle's gate far from the one inside (the quests' session,
