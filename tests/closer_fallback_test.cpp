@@ -47,6 +47,14 @@ int main()
     CHECK(pick(u, 3000, 2000, three, 3, 3295, 2720) == -1);
     // No data: nothing to do.
     CHECK(pick(u, 3000, 2000, nullptr, 0, 3295, 2720) == -1);
+    // Two closers at the same distance from the hero: the first of the list wins (a stable order).
+    State w; onEmptyArrival(w); onEmptyArrival(w);
+    const Closer twin[] = {{3100, 2000}, {3100, 2000}};
+    CHECK(pick(w, 3000, 3000, twin, 2, 3100, 2100) == 0);
+    // The empty-arrival count saturates and still triggers the fallback.
+    State x;
+    for (int i = 0; i < 5000; ++i) { onEmptyArrival(x); }
+    CHECK(x.empty == 1000 && pick(x, 3000, 3000, twin, 2, 3100, 2100) == 0);
     // Out of range visit marks are ignored.
     State v; onVisited(v, -1); onVisited(v, 40); CHECK(v.tried == 0);
     if (g_failed)

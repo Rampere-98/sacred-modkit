@@ -4036,6 +4036,9 @@ namespace
     void forgetTalks();                                     // a quest step done: anyone may be spoken to again
 
     bool sectorLevels(const uint8_t* world, int tx, int ty, int& lo, int& hi);
+    int sectorRegion(const uint8_t* world, int tx, int ty);
+    float walkTilesBetween(int ax, int ay, int bx, int by);   // the route net's walk, else the map's: -1 working, -2 none
+    constexpr int kBandBelow = 5, kBandAbove = 2;   // the level band (explained at inLevelBand)
 
     // The journal quest followed, and those failed while followed (the failure loads the last save, where the quest
     // is open again: A7 failed side quest 302 after each load, 52 failures in a day). One failed so is left: the
@@ -4083,6 +4086,14 @@ namespace
     int closerPick(int32_t number, int32_t compassTx, int32_t compassTy, double heroTx, double heroTy, int32_t& outX,
                    int32_t& outY)
     {
+        // The states belong to one game: a load starts them again (a closer «tried» in a save later than this one was not).
+        static unsigned s_closerGeneration = AgentSave::generation();
+        if (s_closerGeneration != AgentSave::generation())
+        {
+            s_closerGeneration = AgentSave::generation();
+            g_closerState.clear();
+            g_closerAt.clear();
+        }
         const auto state = g_closerState.find(number);
         if (state == g_closerState.end())
         {
@@ -4092,7 +4103,8 @@ namespace
         int n = 0;
         for (const auto& row : kQuestClosers)
         {
-            if (row[0] == number && n < CloserFallback::kMaxClosers)
+            // Only the creatures (kinds 0-2); kind 3, a script spot (POS_ZIEL), is not one to speak to.
+            if (row[0] == number && row[3] != 3 && n < CloserFallback::kMaxClosers)
             {
                 list[n++] = {row[1], row[2]};
             }
@@ -4105,7 +4117,26 @@ namespace
         }
         else
         {
-            p = CloserFallback::pick(state->second, compassTx, compassTy, list, n, heroTx, heroTy);
+            // Only a closer of the hero's reach: a surface region, its zone's level within the band, a walk known to it
+            // (the same queries as the givers': sectorRegion, sectorLevels, the route net or the map). Those that are
+            // not are left out of this pick, not marked tried (the hero may grow or the walk be worked out).
+            const uintptr_t holder = *reinterpret_cast<const uintptr_t*>(0xAD5C40);
+            const uint8_t* world = holder ? *reinterpret_cast<const uint8_t* const*>(holder) : nullptr;
+            const int heroLv = HeroProfile::current().level;
+            CloserFallback::State eff = state->second;
+            for (int i = 0; i < n; ++i)
+            {
+                int lo = 0, hi = 0;
+                const int region = world ? sectorRegion(world, list[i].x, list[i].y) : -1;
+                const bool fits = region >= 0 && region < 51 && heroLv > 0 && sectorLevels(world, list[i].x, list[i].y, lo, hi) &&
+                                  lo <= heroLv + kBandAbove &&
+                                  walkTilesBetween(static_cast<int>(heroTx), static_cast<int>(heroTy), list[i].x, list[i].y) >= 0.0f;
+                if (!fits)
+                {
+                    eff.tried |= 1u << i;
+                }
+            }
+            p = CloserFallback::pick(eff, compassTx, compassTy, list, n, heroTx, heroTy);
         }
         if (p >= 0)
         {
@@ -4113,6 +4144,34 @@ namespace
             outY = list[p].y;
         }
         return p;
+    }
+    // A closer the travel could not find a way to (the second «no way found» at its tile) counts as tried, so the quest
+    // goes back to its compass or the next closer instead of staying blocked behind an unreachable one.
+    void closerUnreachable(int gtx, int gty)
+    {
+        for (auto& [number, at] : g_closerAt)
+        {
+            if (at < 0)
+            {
+                continue;
+            }
+            int n = 0;
+            for (const auto& row : kQuestClosers)
+            {
+                if (row[0] != number || row[3] == 3 || n >= CloserFallback::kMaxClosers)
+                {
+                    continue;
+                }
+                if (n++ == at && std::hypot(static_cast<double>(row[1] - gtx), static_cast<double>(row[2] - gty)) <= 8.0)
+                {
+                    CloserFallback::onVisited(g_closerState[number], at);
+                    LOG("AutoAttack: quest {}: no way to its closing creature at {},{}: tried out, back to the compass", number,
+                        row[1], row[2]);
+                    at = -1;
+                    break;
+                }
+            }
+        }
     }
     // «6 min at the goal and nothing came of it» for a journal quest's point goal: notes it (a visit to a closer, or an
     // empty arrival at the compass) and says whether another closer is left to try, so deadGoal waits.
@@ -4181,7 +4240,6 @@ namespace
     // The level band (the owner, 2026-11-17 13:00, «los 2 criterios son buenos»: the campaign's order and the quests
     // of the hero's level, the nearest first): quests of level hero - 5 to hero + 2 are taken by way and place in the
     // order together; the rest by the order as before.
-    constexpr int kBandBelow = 5, kBandAbove = 2;
     bool inLevelBand(int rank, int heroLv)
     {
         if (heroLv <= 0 || rank < 0 || rank >= kOrderCount || kQuestOrder[rank].level <= 0)
@@ -8233,6 +8291,10 @@ namespace
                 LOG("AutoAttack: no way found to tile {},{} ({:.0f} tiles, time {}): left {} min", static_cast<int>(x / kTileSize),
                     static_cast<int>(y / kTileSize), d / kTileSize, times, kNoWayMs[times - 1] / 60000);
                 blockTile(key, now + kNoWayMs[times - 1], std::format("no way found (time {})", times).c_str());
+                if (times >= 2)
+                {
+                    closerUnreachable(static_cast<int>(x / kTileSize), static_cast<int>(y / kTileSize));
+                }
                 // A goal on land the net does not cover and the agent's map does not reach, given up three times: parked
                 // 1 h, 6 h, then 24 h (NoNodeGoal), the surface only. Let go sooner by noNodeLiftPass.
                 if (const int layer = *(reinterpret_cast<const uint8_t*>(self) + 0x24); layer == 0)
