@@ -4028,7 +4028,7 @@ namespace
     {
         int32_t number;
         int x, y, lo, hi;   // tile; the sector's levels
-        int region;         // the giver's region (51 and up: the Underworld's, CampaignScope)
+        int region;         // the giver's region (kept in the table; CampaignScope filters by quest number)
     };
     constexpr QuestGiver kQuestGivers[] = {
 #include "game/quest_givers.inc"
@@ -5268,7 +5268,8 @@ namespace
             return false;
         };
         // A quest sign at a giver's tile is that giver's quest: numbered so (the level hold and the given-up list
-        // apply to it).
+        // apply to it). The givers of the other campaign are left out: the two worlds share coordinates.
+        const int campaign = HeroProfile::campaign();
         for (QuestGoal& o : g_questBook)
         {
             if (o.kind != GoalKind::Offer)
@@ -5277,6 +5278,10 @@ namespace
             }
             for (const QuestGiver& q : kQuestGivers)
             {
+                if (!CampaignScope::inCampaign(campaign, q.number))
+                {
+                    continue;
+                }
                 if (std::hypot(o.x / kTileSize - (q.x + 0.5), o.y / kTileSize - (q.y + 0.5)) < 6.0)
                 {
                     o.number = q.number;
@@ -5310,20 +5315,19 @@ namespace
             std::vector<std::pair<double, const QuestGiver*>> nearest;
             // The givers of the other campaign are not offered nor looked for (the Underworld's, regions 51 and up, do
             // not exist in the Sacred campaign: 17 h of A4 and 11 h of A5 went to their goals). Told once per campaign.
-            const int campaign = HeroProfile::campaign();
             static int s_campaignTold = -2;
             if (campaign != s_campaignTold)
             {
                 s_campaignTold = campaign;
-                LOG("AutoAttack: campaign {}: {} of {} quest givers left out (another campaign's regions)",
+                LOG("AutoAttack: campaign {}: {} of {} quest givers left out (another campaign's quests)",
                     campaign == 1 ? "Underworld" : campaign == 0 ? "Sacred" : "?",
                     std::count_if(std::begin(kQuestGivers), std::end(kQuestGivers),
-                                  [campaign](const QuestGiver& gv) { return !CampaignScope::inCampaign(campaign, gv.region); }),
+                                  [campaign](const QuestGiver& gv) { return !CampaignScope::inCampaign(campaign, gv.number); }),
                     std::size(kQuestGivers));
             }
             for (const QuestGiver& q : kQuestGivers)
             {
-                if (!CampaignScope::inCampaign(campaign, q.region))
+                if (!CampaignScope::inCampaign(campaign, q.number))
                 {
                     continue;
                 }
@@ -5667,7 +5671,8 @@ namespace
                 }
                 for (const QuestGiver& q : kQuestGivers)
                 {
-                    if (!mine || q.number == g.number || std::abs(q.x - mine->x) > 3 || std::abs(q.y - mine->y) > 3)
+                    if (!mine || q.number == g.number || std::abs(q.x - mine->x) > 3 || std::abs(q.y - mine->y) > 3 ||
+                        !CampaignScope::inCampaign(campaign, q.number))
                     {
                         continue;
                     }
