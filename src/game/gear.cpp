@@ -1975,6 +1975,8 @@ namespace
     std::atomic<DWORD> g_roomAskedAt{0};
     std::mutex g_droppedLock;
     std::unordered_set<uint32_t> g_dropped;
+    std::unordered_map<uint32_t, int> g_questDrops;     // pieces dropped for a quest item lying about, by its id
+    constexpr int kMaxQuestDrops = 2;
     DWORD g_dropAt = 0;
     uint32_t g_dropId = 0;
 
@@ -2026,6 +2028,17 @@ namespace
         {
             return false;
         }
+        // At most 2 pieces dropped for one quest item (review Q2): a piece that still leaves no room would otherwise be
+        // followed by another every 8 s, down to a good one.
+        if (questGround)
+        {
+            const std::lock_guard lock(g_droppedLock);
+            const auto done = g_questDrops.find(ground);
+            if (done != g_questDrops.end() && done->second >= kMaxQuestDrops)
+            {
+                return false;
+            }
+        }
         uint32_t worstId = 0;
         int worstGrade = 99, worstArea = 0;
         eachItem(pack, [&](uint32_t id, int, int w, int h) {
@@ -2076,6 +2089,18 @@ namespace
                 g_dropped.clear();
             }
             g_dropped.insert(worstId);
+            if (questGround)
+            {
+                if (g_questDrops.size() > 512)
+                {
+                    g_questDrops.clear();
+                }
+                const int count = ++g_questDrops[ground];
+                if (count >= kMaxQuestDrops)
+                {
+                    LOG("Gear: quest item {:x}: {} pieces dropped for it, no more", ground, count);
+                }
+            }
         }
         g_dropAt = now;
         g_dropId = worstId;
