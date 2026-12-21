@@ -60,9 +60,9 @@ namespace LoopGuard
         return barred(uses, key, now, 3, 600000, 1800000);
     }
 
-    // Eight walks to a way in for the same goal in 30 min (two rounds of a house's four doors): left 60 min.
+    // Twelve walks to a way in for the same goal in 30 min (three rounds of a house's four doors): left 60 min.
     inline bool entrancesBarred(const std::vector<Use>& uses, uint64_t goalKey, uint32_t now)
     {
-        return barred(uses, goalKey, now, 8, 1800000, 3600000);
+        return barred(uses, goalKey, now, 12, 1800000, 3600000);
     }
 }

@@ -78,29 +78,29 @@ int main()
         note(u, A, t + 8 * S);     // wrapped
         CHECK(wayOutBarred(u, A, t + 9 * S));
     }
-    // 6. A goal's ways in: seven walks are still a search, the eighth in 30 min bars it for an hour.
+    // 6. A goal's ways in: eleven walks are still a search, the twelfth in 30 min bars it for an hour.
     {
         std::vector<Use> u;
         const uint64_t goal = (2433ull << 32) | 3335;
         uint32_t t = 0;
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < 11; ++i)
         {
-            note(u, goal, t += 3 * MIN);
+            note(u, goal, t += 2 * MIN);
         }
         CHECK(!entrancesBarred(u, goal, t + 1));
-        note(u, goal, t += 3 * MIN);
+        note(u, goal, t += 2 * MIN);
         CHECK(entrancesBarred(u, goal, t + 1));
         CHECK(entrancesBarred(u, goal, t + 59 * MIN));
         CHECK(!entrancesBarred(u, goal, t + 61 * MIN));
         // Another goal is not touched.
         CHECK(!entrancesBarred(u, goal + 1, t + 1));
     }
-    // 7. Eight walks over more than 30 min (one every 5 min): not barred.
+    // 7. Twelve walks over more than 30 min (one every 5 min): not barred.
     {
         std::vector<Use> u;
         const uint64_t goal = 77;
         uint32_t t = 0;
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < 12; ++i)
         {
             note(u, goal, t += 5 * MIN);
         }

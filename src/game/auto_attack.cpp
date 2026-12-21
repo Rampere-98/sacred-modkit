@@ -7285,18 +7285,20 @@ namespace
         {
             return false;
         }
-        // Eight walks to a way in for the same goal in 30 min is a turn among a house's doors that gets no nearer
+        // Twelve walks to a way in for the same goal in 30 min is a turn among a house's doors that gets no nearer
         // (A5, 2026-12-18: the goal 2433,3335 of quest 15016, its four ways in for 143 min): the goal's ways in left an
-        // hour, the caller's own «no way» handling takes it from there (LoopGuard, unit-tested in CI).
+        // hour, the caller's own «no way» handling takes it from there (LoopGuard, unit-tested in CI). The goal counted
+        // by cells of 8 tiles (a creature's goal moves a little).
         static std::vector<LoopGuard::Use> s_goalWalks;
-        const uint64_t goalKey = (static_cast<uint64_t>(static_cast<uint32_t>(gx)) << 32) | static_cast<uint32_t>(gy);
+        const uint64_t goalKey =
+            (static_cast<uint64_t>(static_cast<uint32_t>(gx / 8)) << 32) | static_cast<uint32_t>(gy / 8);
         if (LoopGuard::entrancesBarred(s_goalWalks, goalKey, now))
         {
             static uint64_t s_toldTurn = 0;
             if (goalKey != s_toldTurn)
             {
                 s_toldTurn = goalKey;
-                LOG("AutoAttack: no nearer to tile {},{}: eight walks to its ways in within 30 min: they are left an hour",
+                LOG("AutoAttack: no nearer to tile {},{}: twelve walks to its ways in within 30 min: they are left an hour",
                     gx, gy);
                 Findings::note("stuck", self->x, self->y, "goal {},{}: its ways in turned among, left an hour", gx, gy);
             }
@@ -9679,6 +9681,17 @@ namespace
                         static std::unordered_map<uint64_t, DWORD> s_triedWayOut;
                         static std::vector<LoopGuard::Use> s_wayUses;
                         const int htx = static_cast<int>(self->x / kTileSize), hty = static_cast<int>(self->y / kTileSize);
+                        // A leap of the hero since the last pass here is a way taken: the next try of a way out counts
+                        // as a new use even when it is the same one again (the reviewer, 2026-12-21: back in by
+                        // another path and out by the same way never counted).
+                        static int s_wayHx = 0, s_wayHy = 0;
+                        static bool s_wayLeapt = false;
+                        if (std::hypot(htx - s_wayHx, hty - s_wayHy) > 30.0)
+                        {
+                            s_wayLeapt = true;
+                        }
+                        s_wayHx = htx;
+                        s_wayHy = hty;
                         size_t gameWays = 0;
                         const std::vector<std::pair<int, int>> wayList = waysOutAround(layer, htx, hty, &gameWays);
                         for (size_t wi = 0; wi < wayList.size(); ++wi)
@@ -9692,7 +9705,10 @@ namespace
                             // A way out taken three times in 10 min is a bounce between a portal's two ends, each side
                             // «shut in, the quest outside» (A5, 2026-12-16: 5851,3113 <-> 6103,3075 for 123 min, the
                             // 1405's two hours gone): left 30 min (LoopGuard, unit-tested in CI).
-                            if (LoopGuard::wayOutBarred(s_wayUses, wk, now))
+                            // Counted by cells of 3 tiles: a way out's tile read one off is the same way.
+                            const uint64_t wcell =
+                                (static_cast<uint64_t>(static_cast<uint32_t>(ex / 3)) << 32) | static_cast<uint32_t>(ey / 3);
+                            if (LoopGuard::wayOutBarred(s_wayUses, wcell, now))
                             {
                                 static uint64_t s_toldBounce = 0;
                                 if (wk != s_toldBounce)
@@ -9790,10 +9806,11 @@ namespace
                                 continue;
                             }
                             static uint64_t toldWay = 0;
-                            if (wk != toldWay)
+                            if (wk != toldWay || s_wayLeapt)
                             {
                                 toldWay = wk;
-                                LoopGuard::note(s_wayUses, wk, now);
+                                s_wayLeapt = false;
+                                LoopGuard::note(s_wayUses, wcell, now);
                                 LOG("AutoAttack: shut in, the quest outside: trying the way out found at {},{}", ex, ey);
                             }
                             g_questTravel = false;

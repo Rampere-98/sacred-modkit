@@ -9,6 +9,7 @@
 #include "game/frame_hooks.h"
 #include "game/gear.h"
 #include "game/map_memory.h"
+#include "game/mem_guard.h"
 #include "game/whereabouts.h"
 #include "input/inject.h"
 #include "log.h"
@@ -286,6 +287,34 @@ namespace
 
     void load(DWORD now, const char* why)
     {
+        // The free address space first: a load in place with it tight crashes the game (A4 and A5, 2026-12-18:
+        // c0000005 at Sacred.exe+25b239 4-6 s after «stuck … loading», the largest piece 31 MB and under 111 MB after
+        // 47 h and 63 h). The copy closes instead, as a player restarts a game gone slow: the launcher starts it
+        // again and it loads this same save with the space whole (MemGuard, unit-tested in CI).
+        {
+            size_t largest = 0, total = 0;
+            MEMORY_BASIC_INFORMATION mbi{};
+            for (auto* at = static_cast<uint8_t*>(nullptr); VirtualQuery(at, &mbi, sizeof(mbi)) == sizeof(mbi);
+                 at = static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize)
+            {
+                if (mbi.State == MEM_FREE)
+                {
+                    total += mbi.RegionSize;
+                    largest = std::max(largest, static_cast<size_t>(mbi.RegionSize));
+                }
+                if (mbi.RegionSize == 0)
+                {
+                    break;
+                }
+            }
+            if (MemGuard::tooTightToLoad(largest >> 20, total >> 20))
+            {
+                LOG("AgentSave: {}: free address space {} MB, the largest piece {} MB: too tight to load GAME{:02d} in "
+                    "place, the game closes to be started again",
+                    why, total >> 20, largest >> 20, g_slot);
+                ExitProcess(0);
+            }
+        }
         LOG("AgentSave: {}: loading GAME{:02d}", why, g_slot);
         ++g_loads;
         g_expAtSave = -1;
