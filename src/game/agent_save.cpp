@@ -356,6 +356,10 @@ namespace
             {
                 // The map written first, in this thread (its own 15-min save would be lost with the process).
                 MapMemory::save(now, 0);
+                if (g_saveWanted)
+                {
+                    LOG("AgentSave: {}: save held back is lost with this close [{}]", why, SavePace::list(g_causes));
+                }
                 LOG("AgentSave: {}: free address space {} MB, the largest piece {} MB: too tight to load GAME{:02d} in "
                     "place, the game closes to be started again",
                     why, total >> 20, largest >> 20, g_slot);
@@ -368,6 +372,12 @@ namespace
         g_sub = 1;
         g_actionAt = now;
         g_actionSave = false;
+        if (g_saveWanted)
+        {
+            // A death (or any load) brings back the last save on disk: what SavePace still held back goes with it.
+            LOG("AgentSave: {}: save held back is lost with this load [{}], {} s since the last save", why,
+                SavePace::list(g_causes), g_haveSaved ? (now - g_lastSaveAt) / 1000 : 0);
+        }
         clearWanted();
         g_diedSince = false;
         ++g_generation;

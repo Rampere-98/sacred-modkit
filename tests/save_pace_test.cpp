@@ -50,41 +50,41 @@ int main()
     // 3. Real A4/A5 saves that came too soon (seconds since the previous save -> wait that is left).
     {
         CHECK(!saveNow(mask(Periodic), 280 * S));        // a periodic 280 s after a quest save
-        CHECK(waitMs(mask(Periodic), 280 * S) == 620u * S);
-        CHECK(!saveNow(mask(Quest), 235 * S));           // a quest 235 s after a periodic one
-        CHECK(waitMs(mask(Quest), 235 * S) == 65u * S);
+        CHECK(waitMs(mask(Periodic), 280 * S) == 320u * S);
+        CHECK(saveNow(mask(Quest), 235 * S));            // a quest 235 s after a periodic one: past the 90 s gap
+        CHECK(waitMs(mask(Quest), 235 * S) == 0u);
         CHECK(!saveNow(mask(Quest), 15 * S));            // a quest 15 s after a periodic one (the worst pair seen)
-        CHECK(waitMs(mask(Quest), 15 * S) == 285u * S);
-        CHECK(waitMs(mask(Quest), 61 * S) == 239u * S);
-        CHECK(waitMs(mask(Periodic), 612 * S) == 288u * S);
+        CHECK(waitMs(mask(Quest), 15 * S) == 75u * S);
+        CHECK(waitMs(mask(Quest), 61 * S) == 29u * S);
+        CHECK(waitMs(mask(Periodic), 612 * S) == 0u);
     }
 
     // 4. Saves that are fine as they are: exactly at the gap and past it.
     {
-        CHECK(saveNow(mask(Quest), 5 * MIN));
-        CHECK(!saveNow(mask(Quest), 5 * MIN - 1));
-        CHECK(saveNow(mask(Periodic), 15 * MIN));
-        CHECK(!saveNow(mask(Periodic), 15 * MIN - 1));
+        CHECK(saveNow(mask(Quest), 90 * S));
+        CHECK(!saveNow(mask(Quest), 90 * S - 1));
+        CHECK(saveNow(mask(Periodic), 10 * MIN));
+        CHECK(!saveNow(mask(Periodic), 10 * MIN - 1));
         CHECK(saveNow(mask(Periodic), 925 * S));         // a periodic 925 s after the last one: as before
         CHECK(waitMs(mask(Periodic), 925 * S) == 0u);
-        CHECK(waitMs(mask(Quest), 5 * MIN) == 0u);
+        CHECK(waitMs(mask(Quest), 90 * S) == 0u);
     }
 
     // 5. Visit and level use the long gap, like the periodic one.
     {
-        CHECK(!saveNow(mask(Visit), 14 * MIN));
-        CHECK(saveNow(mask(Visit), 15 * MIN));
-        CHECK(!saveNow(mask(Level), 14 * MIN));
-        CHECK(waitMs(mask(Level), 10 * MIN) == 5u * MIN);
+        CHECK(!saveNow(mask(Visit), 9 * MIN));
+        CHECK(saveNow(mask(Visit), 10 * MIN));
+        CHECK(!saveNow(mask(Level), 9 * MIN));
+        CHECK(waitMs(mask(Level), 4 * MIN) == 6u * MIN);
     }
 
     // 6. Several causes pending at once: the smallest gap wins (a quest done during a visit is a quest).
     {
-        CHECK(saveNow(mask(Quest, Visit), 5 * MIN));
-        CHECK(!saveNow(mask(Quest, Visit), 4 * MIN));
-        CHECK(saveNow(mask(Quest, Periodic), 301 * S));
-        CHECK(!saveNow(mask(Visit, Level), 899 * S));
-        CHECK(saveNow(mask(Visit, Level), 900 * S));
+        CHECK(saveNow(mask(Quest, Visit), 90 * S));
+        CHECK(!saveNow(mask(Quest, Visit), 89 * S));
+        CHECK(saveNow(mask(Quest, Periodic), 91 * S));
+        CHECK(!saveNow(mask(Visit, Level), 599 * S));
+        CHECK(saveNow(mask(Visit, Level), 600 * S));
         CHECK(gapMs(mask(Periodic, Visit)) == kOtherGapMs);
         // Nothing pending (should not happen): the old behaviour, a quest's gap.
         CHECK(gapMs(0) == kQuestGapMs);
@@ -130,8 +130,9 @@ int main()
             {5751, Periodic},  {5766, Quest},     {6691, Periodic},  {6752, Quest},     {7364, Periodic},
             {7473, Periodic},  {8012, Periodic},  {8669, Periodic},  {10055, Quest},    {10929, Quest},
             {11148, Periodic}, {11635, Periodic}, {11738, Quest},    {12205, Periodic}};
-        const std::vector<uint32_t> expected = {0,    900,  1894, 2330, 2630, 3530,  4430,  4730,  5630,
-                                                5930, 6752, 7652, 8552, 9452, 10055, 10929, 11738};
+        // Worked by simulation of the rule above with a 90 s quest gap and a 600 s gap for the rest.
+        const std::vector<uint32_t> expected = {0,    600,  1200, 1894, 2330, 2565,  3165,  3765,  4434,  5071,  5751,
+                                                5841, 6691, 6781, 7381, 7981, 8581,  9181,  10055, 10929, 11529, 11738};
         std::vector<uint32_t> saved;
         size_t next = 0;
         uint8_t pending = 0;
@@ -151,10 +152,10 @@ int main()
             }
         }
         CHECK(wishes.size() == 24u);
-        CHECK(saved == expected);                        // 17 saves instead of 24: 5.0 an hour instead of 7.1
+        CHECK(saved == expected);                        // 22 saves instead of 24
         for (size_t i = 1; i < saved.size(); ++i)
         {
-            CHECK(saved[i] - saved[i - 1] >= 300u);      // never under the quest gap
+            CHECK(saved[i] - saved[i - 1] >= 90u);       // never under the quest gap
         }
     }
 

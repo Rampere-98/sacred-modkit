@@ -6,8 +6,9 @@
 // Why: every game save freezes the presenting thread ~2.7-3.2 s (two freezes: ~1.4-2.5 s that grows with the save,
 // then ~1.0 s fixed). A4/A5 (b681714a) saved 6.3-6.9 times an hour because the 10-minute timer counted from the last
 // *periodic* save, not from the last save of any kind, so quest/visit/level saves were followed by another one a few
-// minutes later (88 of 114 saves came <5 min after another). With a minimum gap of 5 min for a quest and 15 min for
-// the rest, the same play gives ~4 saves an hour. A restart never waits: that save is the one before the process dies.
+// minutes later (88 of 114 saves came <5 min after another). With a minimum gap of 90 s for a quest and 10 min for
+// the rest, the same play gives ~5 saves an hour. A restart never waits: that save is the one before the process dies.
+// The gaps are short because a death reloads the last save (agent_save.cpp load()): what waits here is lost with it.
 //
 // Time is a 32-bit millisecond tick (GetTickCount); differences are unsigned, so a wrap is harmless. "No save yet in
 // this process" is kNever.
@@ -28,8 +29,9 @@ namespace SavePace
     };
 
     constexpr uint32_t kNever = 0xFFFFFFFFu;            // sinceLastMs: nothing saved yet in this process
-    constexpr uint32_t kQuestGapMs = 5u * 60u * 1000u;  // a quest is the progress worth keeping soonest
-    constexpr uint32_t kOtherGapMs = 15u * 60u * 1000u; // periodic, visit, level
+    constexpr uint32_t kQuestGapMs = 90u * 1000u;       // a quest is the progress worth keeping soonest; 90 s still
+                                                        // avoids the double save of a quest + visit + level chain
+    constexpr uint32_t kOtherGapMs = 10u * 60u * 1000u; // periodic, visit, level: the old periodic timer
 
     // Minimum for a set of pending causes: the smallest of their gaps, so one urgent cause is enough. An empty set
     // counts as a quest (the old behaviour: something wanted a save).
