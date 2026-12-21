@@ -16,6 +16,7 @@ Writes where --salida says; putting the files beside the copies is installing (t
 
 import argparse
 import heapq
+import importlib.util
 import os
 import struct
 import sys
@@ -365,6 +366,29 @@ def read_tsv(path):
         return [dict(zip(head, line.rstrip("\n").split("\t"))) for line in f if line.strip()]
 
 
+def append_world_patch(a, net_path):
+    """The net's gaps filled from the WORLD files (sacred-bild/tools/red_mundo.py): the goals of --metas-mundo get a node and
+    a way to the net, appended to the net just written (ids from its size on), so regenerating the net keeps the patch."""
+    if not a.mundo:
+        sys.exit("--metas-mundo needs --mundo (a copy's WORLD folder)")
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = a.red_mundo or os.path.join(here, "..", "..", "sacred-bild", "tools")
+    path = os.path.join(folder, "red_mundo.py")
+    if not os.path.isfile(path):
+        sys.exit(f"red_mundo.py not found in {os.path.normpath(folder)} (--red-mundo)")
+    spec = importlib.util.spec_from_file_location("red_mundo", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    metas = module.read_goals(a.metas_mundo)
+    lines, report = module.build_patch(sys.modules[__name__], net_path, a.mundo, a.comun, metas)
+    with open(net_path, "a", encoding="utf-8") as f:
+        f.write("# Net patch from the WORLD files (red_mundo.py)\n")
+        f.write("\n".join(lines) + "\n")
+    print(f"world patch: {sum(1 for l in lines if l.startswith('N '))} nodes, {sum(1 for l in lines if l.startswith('W '))} ways appended")
+    for r in report:
+        print("  ", *r)
+
+
 def cmd_red(a):
     keys, cls = read_common(a.comun)
     grid = Grid(keys, cls, 0)
@@ -519,6 +543,8 @@ def cmd_red(a):
         for i, j, suffix, box in doors:
             f.write(f"P {new_id[i]} {new_id[j]} {DOOR_COST} {suffix.replace(' ', '_')} {box}\n")
     os.replace(tmp, out)
+    if a.metas_mundo:
+        append_world_patch(a, out)
     # Connected parts: a net in pieces leaves trips between them to the old ways.
     parent = list(range(len(nodes)))
 
@@ -715,6 +741,9 @@ def main():
     r.add_argument("--cada", type=int, default=8, help="a way's point every so many tiles")
     r.add_argument("--defpos", help="the game's bin folder: its doors (TYPE_NPC_*\\DefPos.bin) as ways through")
     r.add_argument("--mundo", help="a copy's WORLD folder: the doors' landings placed where no copy walked")
+    r.add_argument("--metas-mundo", help="a file of goals (x,y[:name] a line) that get a way from the WORLD files, as "
+                   "sacred-bild/tools/red_mundo.py works it out (needs --mundo); appended to the net")
+    r.add_argument("--red-mundo", help="the folder of red_mundo.py (default: sacred-bild/tools beside sb-almacen)")
     r.add_argument("--salida", required=True)
     q = sub.add_parser("consulta")
     q.add_argument("--mundo", help="a copy's WORLD folder: unknown tiles judged by it, as live")

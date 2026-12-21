@@ -1,0 +1,6 @@
+# Goals with no route-net node near them, given a way from the WORLD files (tools/red_rutas.py red --metas-mundo, which
+# calls sacred-bild/tools/red_mundo.py after writing the net, so a regenerated net keeps the patch). One x,y[:name] a line.
+# 1270,3343: quest 54 «Huye de Mascarell» (no node west of ~1781,3336; analyst 21-12, propuestas/red-mundo-cableado.md).
+# 1312,3378: the giver of 15037, 48 steps from it.
+1270,3343:mascarell_54
+1312,3378:dador_15037
