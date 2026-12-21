@@ -12,6 +12,7 @@
 #include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
+#include "game/campaign_scope.h"
 #include "game/agent_save.h"
 #include "game/teleports.h"
 #include "game/portals.h"
@@ -4027,6 +4028,7 @@ namespace
     {
         int32_t number;
         int x, y, lo, hi;   // tile; the sector's levels
+        int region;         // the giver's region (51 and up: the Underworld's, CampaignScope)
     };
     constexpr QuestGiver kQuestGivers[] = {
 #include "game/quest_givers.inc"
@@ -5306,8 +5308,25 @@ namespace
             g_giversVisitedSeen = &s_visited;
             g_giversLeft = 0;
             std::vector<std::pair<double, const QuestGiver*>> nearest;
+            // The givers of the other campaign are not offered nor looked for (the Underworld's, regions 51 and up, do
+            // not exist in the Sacred campaign: 17 h of A4 and 11 h of A5 went to their goals). Told once per campaign.
+            const int campaign = HeroProfile::campaign();
+            static int s_campaignTold = -2;
+            if (campaign != s_campaignTold)
+            {
+                s_campaignTold = campaign;
+                LOG("AutoAttack: campaign {}: {} of {} quest givers left out (another campaign's regions)",
+                    campaign == 1 ? "Underworld" : campaign == 0 ? "Sacred" : "?",
+                    std::count_if(std::begin(kQuestGivers), std::end(kQuestGivers),
+                                  [campaign](const QuestGiver& gv) { return !CampaignScope::inCampaign(campaign, gv.region); }),
+                    std::size(kQuestGivers));
+            }
             for (const QuestGiver& q : kQuestGivers)
             {
+                if (!CampaignScope::inCampaign(campaign, q.region))
+                {
+                    continue;
+                }
                 // Not one the journal has (open, done or failed): a quest's variable is not always bits, 1 can be a
                 // step of one taken (Manolito, block BP: 901's is a counter, 1 = its cave entered).
                 const auto value = s_values.find(q.number);

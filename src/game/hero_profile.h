@@ -46,6 +46,9 @@ namespace HeroProfile
     Data current();
     const char* className(Class cls);
 
+    // The campaign the game is in: 0 Sacred, 1 Underworld (u16 [0x182EE48]); anything else: not known.
+    int campaign();
+
     // Once a frame: logs the character when it changes (another hero, class, a level).
     void onFrame();
     void drawMenu();

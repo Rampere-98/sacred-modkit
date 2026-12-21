@@ -69,6 +69,11 @@ bool HeroProfile::rangedKind(uint8_t kind)
     return kind == 6 || kind == 7 || kind == 12 || kind == 13 || kind == 14;
 }
 
+int HeroProfile::campaign()
+{
+    return *reinterpret_cast<const uint16_t*>(0x182EE48);
+}
+
 HeroProfile::Data HeroProfile::current()
 {
     Data d;
