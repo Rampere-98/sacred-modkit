@@ -4,6 +4,7 @@
 #include "game/auto_attack.h"
 #include "game/combat_learn.h"
 #include "game/dead_goal.h"
+#include "game/escort_search.h"
 #include "game/goal_hold.h"
 #include "game/loop_guard.h"
 #include "game/no_node_goal.h"
@@ -4850,18 +4851,20 @@ namespace
 
     // The escort's goal when the escorted one is not with the hero: where he is looked for (the last place he was with
     // the hero, the quest's giver, one then the other every 4 min), and himself once seen: spoken to like any quest
-    // creature, which puts him in the companions list again and the escort code goes on from there. 15 min without
-    // finding him: the quest is skipped as any other that goes nowhere.
-    void escortFetch(int32_t number, DWORD now, int32_t& x, int32_t& y, double& radius, uint32_t& who)
+    // creature, which puts him in the companions list again and the escort code goes on from there. Not found (3 min at
+    // one of those places, or 30 min walking for him: EscortSearch counts only the time the escort is the goal, A5
+    // 16->18-12: 24 timeouts of 15 min of the wall clock, 3.7 h): the quest is skipped as any other that goes nowhere.
+    void escortFetch(int32_t number, DWORD now, int32_t heroX, int32_t heroY, int32_t& x, int32_t& y, double& radius,
+                     uint32_t& who)
     {
-        static std::unordered_map<int32_t, DWORD> s_since;
+        static std::unordered_map<int32_t, EscortSearch::State> s_search;
         if (!g_escortRead)
         {
             readEscorts();
         }
         if (escorteeFollows())
         {
-            s_since.erase(number);
+            s_search.erase(number);
             g_escortWantType = 0;
             return;
         }
@@ -4872,22 +4875,10 @@ namespace
             return;     // not known who: the destination, and the park rule at it
         }
         g_escortWantType = info->second.type;
-        DWORD& since = s_since[number];
-        if (!since)
-        {
-            since = now;
-            LOG("AutoAttack: quest {}: the escorted one (type {:x}) is not with the hero: looked for first", number,
-                info->second.type);
-        }
-        else if (now - since > 900000)
-        {
-            since = 0;
-            g_escortWantType = 0;
-            orderSkip(number, now, "its escorted one not found in 15 min");
-            return;
-        }
+        EscortSearch::State& search = s_search[number];
         if (g_escortSeen.id && g_escortSeen.type == info->second.type && now - g_escortSeen.at < 6000)
         {
+            EscortSearch::found(search);    // seen: the search's clock starts anew
             x = g_escortSeen.x;
             y = g_escortSeen.y;
             radius = 3.0 * kTileSize;
@@ -4912,7 +4903,24 @@ namespace
             g_escortWantType = 0;
             return;
         }
-        const auto& place = places[((now - since) / 240000) % places.size()];
+        bool nearPlace = false;
+        for (const auto& [px, py] : places)
+        {
+            nearPlace = nearPlace || std::hypot(static_cast<double>(px - heroX), static_cast<double>(py - heroY)) <= 25.0 * kTileSize;
+        }
+        const bool first = search.lastTick == 0;
+        if (EscortSearch::step(search, static_cast<uint32_t>(now), nearPlace) == EscortSearch::Verdict::GiveUp)
+        {
+            g_escortWantType = 0;
+            orderSkip(number, now, "its escorted one not found (3 min at its places, or 30 min looking)");
+            return;
+        }
+        if (first)
+        {
+            LOG("AutoAttack: quest {}: the escorted one (type {:x}) is not with the hero: looked for first", number,
+                info->second.type);
+        }
+        const auto& place = places[(search.activeMs / 240000) % places.size()];
         x = place.first;
         y = place.second;
         radius = 8.0 * kTileSize;
@@ -6125,7 +6133,7 @@ namespace
         g_escortWantType = 0;
         if (to.kind == GoalKind::Journal && to.number > 0 && to.tier >= 2 && !by && Lore::questKind() == Lore::QuestKind::Escort)
         {
-            escortFetch(to.number, now, x, y, radius, who);
+            escortFetch(to.number, now, heroX, heroY, x, y, radius, who);
         }
         static uint32_t told = 0;
         const uint32_t pick = g.who ^ static_cast<uint32_t>(g.x) ^ (static_cast<uint32_t>(g.y) << 7);
