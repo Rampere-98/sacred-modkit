@@ -9364,6 +9364,9 @@ namespace
         int32_t qx = 0, qy = 0;
         double qr = 0.0;
         uint32_t who = 0;
+        // The goal is a quest item to fetch (questThing): the journal's text cannot make it a kill, whatever it says of
+        // fights (15054's axe read «combat»), so the fights around it are not sought.
+        bool goalIsQuestItem = false;
         g_questTravel = false;
         bool questHere = false;
         Whereabouts::update(layer, static_cast<int>(self->x / kTileSize), static_cast<int>(self->y / kTileSize));
@@ -10410,6 +10413,7 @@ namespace
                 }
                 who = 0;
                 npc = nullptr;
+                goalIsQuestItem = true;
             }
             // The journal's id may now be another thing (the stuck solver, 2026-11-14: A1's quest named 772, by then a
             // piece of loot: «talkable false», never spoken to, in and out of the house until the goal was left): the
@@ -10831,7 +10835,7 @@ namespace
             const bool killByNumber = !g_questBook.empty() && goalWalked().kind == GoalKind::Journal &&
                                       std::find(std::begin(kKillQuests), std::end(kKillQuests), goalWalked().number) !=
                                           std::end(kKillQuests);
-            if (Lore::questKind() == Lore::QuestKind::Kill || killByNumber)
+            if ((Lore::questKind() == Lore::QuestKind::Kill && !goalIsQuestItem) || killByNumber)
             {
                 if (!g_questSeekUntil || static_cast<int>(now - g_questSeekUntil) > 60000)
                 {

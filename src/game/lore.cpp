@@ -1,4 +1,5 @@
 #include "game/lore.h"
+#include "game/quest_kind.h"
 #include "log.h"
 #include "sacred/text.h"
 
@@ -71,18 +72,6 @@ namespace
         return s;
     }
 
-    bool has(const std::wstring& s, std::initializer_list<const wchar_t*> words)
-    {
-        for (const wchar_t* w : words)
-        {
-            if (s.find(w) != std::wstring::npos)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     int countIn(const std::wstring& s)
     {
         for (size_t i = 0; i < s.size(); ++i)
@@ -109,33 +98,18 @@ namespace
         return 0;
     }
 
+    // The rules are QuestKindRules (quest_kind.h, unit-tested in CI): the fight nouns «combate/lucha/pelea» no longer
+    // decide «kill» when a fetch word is there (15054, the axe of Galadius). Same enumerators in the same order.
+    static_assert(static_cast<int>(Lore::QuestKind::Unknown) == static_cast<int>(QuestKindRules::Kind::Unknown));
+    static_assert(static_cast<int>(Lore::QuestKind::Talk) == static_cast<int>(QuestKindRules::Kind::Talk));
+    static_assert(static_cast<int>(Lore::QuestKind::Kill) == static_cast<int>(QuestKindRules::Kind::Kill));
+    static_assert(static_cast<int>(Lore::QuestKind::Fetch) == static_cast<int>(QuestKindRules::Kind::Fetch));
+    static_assert(static_cast<int>(Lore::QuestKind::Escort) == static_cast<int>(QuestKindRules::Kind::Escort));
+    static_assert(static_cast<int>(Lore::QuestKind::Go) == static_cast<int>(QuestKindRules::Kind::Go));
+
     Lore::QuestKind classify(const std::wstring& objective)
     {
-        const std::wstring s = lower(objective);
-        using K = Lore::QuestKind;
-        if (has(s, {L"escolt", L"condúce", L"conduce", L"acompaña", L"llévanos", L"escort", L"lead "}))
-        {
-            return K::Escort;
-        }
-        if (has(s, {L"mata", L"acaba con", L"destruye", L"elimina", L"derrota", L"vence", L"lucha", L"combate",
-                    L"pelea", L"kill", L"destroy", L"defeat", L"slay", L"fight", L"battle"}))
-        {
-            return K::Kill;
-        }
-        if (has(s, {L"trae", L"consígue", L"consigue", L"recupera", L"busca", L"encuentra", L"recoge", L"ve por",
-                    L"bring", L"find", L"fetch", L"retrieve", L"collect", L"get "}))
-        {
-            return K::Fetch;
-        }
-        if (has(s, {L"habla", L"informa", L"díselo", L"speak", L"talk", L"report", L"tell "}))
-        {
-            return K::Talk;
-        }
-        if (has(s, {L"ve a", L"dirígete", L"viaja", L"go to", L"travel"}))
-        {
-            return K::Go;
-        }
-        return K::Unknown;
+        return static_cast<Lore::QuestKind>(QuestKindRules::classify(lower(objective)));
     }
 
     void keep(const std::string& line)

@@ -1,0 +1,38 @@
+// Build: g++ -std=c++20 -Wall -Wextra -Isrc/game tests/quest_kind_test.cpp -o t && ./t
+#include "quest_kind.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+using namespace QuestKindRules;
+
+static int g_failed = 0;
+#define CHECK(cond)                                                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(cond))                                                                                                   \
+        {                                                                                                              \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                                                \
+            ++g_failed;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+int main()
+{
+    // 15054, the journal text as logged (lower-cased).
+    CHECK(classify(L"galadius el cachas no parece ser muy listo. quiero decir, ¿cómo pudo olvidarse de traer su hacha al "
+                   L"trabajo? de todas formas, iré por su arma. sé lo que significa preparar un combate.") == Kind::Fetch);
+    CHECK(classify(L"mata a los bandidos del campamento") == Kind::Kill);
+    CHECK(classify(L"prepárate para la lucha") == Kind::Kill);               // a noun alone still reads as a fight
+    CHECK(classify(L"mata al jefe y trae su cabeza") == Kind::Kill);         // a strong kill word wins
+    CHECK(classify(L"escolta a la mujer hasta su marido") == Kind::Escort);
+    CHECK(classify(L"habla con el herrero") == Kind::Talk);
+    CHECK(classify(L"nada que ver") == Kind::Unknown);
+    if (g_failed)
+    {
+        std::printf("quest_kind_test: %d failed\n", g_failed);
+        return EXIT_FAILURE;
+    }
+    std::printf("quest_kind_test: all passed\n");
+    return EXIT_SUCCESS;
+}
