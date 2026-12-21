@@ -11,6 +11,7 @@
 #include "game/loot_rules.h"
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
+#include "game/quest_fetch.h"
 #include "game/quest_order_rules.h"
 #include "game/skip_line.h"
 #include "game/stuck_reload.h"
@@ -6312,6 +6313,21 @@ namespace
         return g_questBook.front();
     }
 
+    // A quest's goal that came to nothing for another reason than the 6-min stay (the quest item that could not be
+    // reached, QuestFetch): the goal's tile held 15 min and the quest counted by deadGoal, as a goal never met.
+    void questParkGoal(DWORD now, const char* why)
+    {
+        if (g_questBook.empty())
+        {
+            return;
+        }
+        const QuestGoal& g = goalWalked();
+        blockTile((static_cast<uint64_t>(static_cast<uint32_t>(g.x / kTileSize)) << 32) |
+                      static_cast<uint32_t>(g.y / kTileSize),
+                  now + 900000, why);
+        deadGoal(g.number, now);
+    }
+
     void drawQuestBook()
     {
         ImGui::Text("Misiones hechas: %d, fallidas: %d", g_questsDone, g_questsFailed);
@@ -10499,6 +10515,52 @@ namespace
                 {
                     s_toldFetch = who;
                     LOG("AutoAttack: the quest's {:x} is a quest item to fetch, not a creature: collected on the spot", who);
+                }
+                // The loot scan may never list it (15016's bag bc7: 17 «collected on the spot», no pickup, 6 min of
+                // circling): when it does not and the thing is within 40 tiles, the hero walks next to it for 90 s,
+                // then the goal is parked (QuestFetch, quest_fetch.h).
+                {
+                    static uint32_t s_fetchWho = 0;
+                    static DWORD s_fetchSince = 0;
+                    static bool s_fetchTold = false;
+                    const double fetchTiles =
+                        std::hypot(static_cast<double>(npc->x - self->x), static_cast<double>(npc->y - self->y)) / kTileSize;
+                    const bool listed = acceptLoot(who, nullptr);
+                    if (s_fetchWho != who || listed || fetchTiles > QuestFetch::kWalkWithinTiles)
+                    {
+                        s_fetchWho = who;
+                        s_fetchSince = now;
+                        s_fetchTold = false;
+                    }
+                    const QuestFetch::Step step = QuestFetch::next(listed, fetchTiles, now - s_fetchSince);
+                    if (step == QuestFetch::Step::WalkToIt)
+                    {
+                        if (!s_fetchTold)
+                        {
+                            s_fetchTold = true;
+                            LOG("AutoAttack: quest item {:x} is not listed by the loot scan, {:.0f} tiles off: walking up to "
+                                "it (90 s at most)",
+                                who, fetchTiles);
+                        }
+                        if (!ClickWalk::routing() && now - g_questAskAt > 4000)
+                        {
+                            g_questAskAt = now;
+                            ClickWalk::walkTo(npc->x, npc->y, false);
+                        }
+                        MapMemory::setRoute(true, npc->x, npc->y);
+                        g_roamAt = 0;
+                        return;
+                    }
+                    if (step == QuestFetch::Step::GiveUp)
+                    {
+                        LOG("AutoAttack: quest item {:x}: 90 s of walking up to it and still {:.0f} tiles off, never listed "
+                            "by the loot scan: the goal parked",
+                            who, fetchTiles);
+                        s_fetchWho = 0;
+                        questParkGoal(now, "quest item never reached");
+                        g_roamAt = 0;
+                        return;
+                    }
                 }
                 who = 0;
                 npc = nullptr;
