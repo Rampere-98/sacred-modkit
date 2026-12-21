@@ -4142,6 +4142,7 @@ namespace
     {
         NoNodeGoal::State st;
         int layer = 0, tx = 0, ty = 0;   // the tile, for the map's check when it is lifted
+        DWORD priorUntil = 0;            // the «no way found» block the park replaced: put back when a far-approach park ends
     };
     std::unordered_map<uint64_t, NoNodePark> g_noNodePark;
     void blockTile(uint64_t key, DWORD until, const char* why)
@@ -4193,6 +4194,12 @@ namespace
                 held != g_travelBlocked.end() && static_cast<uint32_t>(held->second) == park.st.until)
             {
                 g_travelBlocked.erase(held);
+                // A far-approach park lifted by a region or a portal must not free the goal before its «no way found»
+                // block would have (the park had replaced it): that block is put back while it still runs.
+                if (park.st.byApproach && park.priorUntil && static_cast<int>(park.priorUntil - now) > 0)
+                {
+                    g_travelBlocked[key] = park.priorUntil;
+                }
             }
             LOG("AutoAttack: goal at tile {},{} unparked ({} times parked so far): {}", park.tx, park.ty, park.st.parks, why);
         }
@@ -4477,12 +4484,22 @@ namespace
         {
             return;
         }
-        static DWORD s_firstAt = 0;
+        // Called on each pass spent inside the pocket: an «episode» is a stay, begun after 10 s with no call (the hero
+        // went off to another goal and came back); the second one within 30 min is the goal coming to nothing, once.
+        static DWORD s_firstAt = 0, s_lastCallAt = 0;
         static int s_times = 0;
+        static bool s_parked = false;
+        const bool newEpisode = !s_lastCallAt || now - s_lastCallAt > 10000;
+        s_lastCallAt = now ? now : 1;
+        if (!newEpisode)
+        {
+            return;
+        }
         if (!s_firstAt || now - s_firstAt > 1800000)
         {
             s_firstAt = now ? now : 1;
             s_times = 0;
+            s_parked = false;
         }
         if (++s_times == 1)
         {
@@ -4510,8 +4527,9 @@ namespace
                 "doors that open there:{}",
                 gtx, gty, layer, gtx - 5, gtx + 5, gty - 5, rows, doors.size(), doorList);
         }
-        if (s_times >= 2)
+        if (s_times >= 2 && !s_parked)
         {
+            s_parked = true;
             deadGoal(number, now);
         }
     }
@@ -8109,6 +8127,11 @@ namespace
                         park.layer = layer;
                         park.tx = gtx;
                         park.ty = gty;
+                        park.priorUntil = 0;
+                        if (const auto held = g_travelBlocked.find(key); held != g_travelBlocked.end())
+                        {
+                            park.priorUntil = held->second;   // the «no way found» block put on just above
+                        }
                         NoNodeGoal::apply(park.st, verdict, static_cast<uint32_t>(now), ev.portals, ev.region);
                         if (verdict.byApproach)
                         {
@@ -10106,10 +10129,10 @@ namespace
                             LOG("AutoAttack: shut in with the goal {},{} inside the same pocket (its nearest reachable tile "
                                 "{},{}): staying in",
                                 gtx, gty, nx, ny);
-                            if (!g_questBook.empty())
-                            {
-                                stayingInGoal(goalWalked().number, layer, gtx, gty, now);
-                            }
+                        }
+                        if (!g_questBook.empty())
+                        {
+                            stayingInGoal(goalWalked().number, layer, gtx, gty, now);
                         }
                     }
                     if (!goalInPocket && Whereabouts::reachable(gtx, gty) != 1 &&
@@ -10520,48 +10543,92 @@ namespace
                 }
                 // The loot scan may never list it (15016's bag bc7: 17 «collected on the spot», no pickup, 6 min of
                 // circling): when it does not and the thing is within 40 tiles, the hero walks next to it for 90 s,
-                // then the goal is parked (QuestFetch, quest_fetch.h).
+                // clicks it as the collector does (attack(), at most 3 times), then the goal is parked (QuestFetch,
+                // quest_fetch.h). At most 3 such tries per thing in a game (the reviewer, 21-12: not on every visit);
+                // the counts are kept by the thing's id and start over on a load.
                 {
-                    static uint32_t s_fetchWho = 0;
-                    static DWORD s_fetchSince = 0;
-                    static bool s_fetchTold = false;
+                    struct FetchState
+                    {
+                        DWORD since = 0, lastAt = 0, clickAt = 0;
+                        int tries = 0, clicks = 0;
+                        bool told = false;
+                    };
+                    static std::unordered_map<uint32_t, FetchState> s_fetch;
+                    static unsigned s_fetchGeneration = ~0u;
+                    if (s_fetchGeneration != AgentSave::generation())
+                    {
+                        s_fetchGeneration = AgentSave::generation();
+                        s_fetch.clear();
+                    }
+                    constexpr int kMaxFetchTries = 3;
+                    FetchState& f = s_fetch[who];
                     const double fetchTiles =
                         std::hypot(static_cast<double>(npc->x - self->x), static_cast<double>(npc->y - self->y)) / kTileSize;
-                    const bool listed = acceptLoot(who, nullptr);
-                    if (s_fetchWho != who || listed || fetchTiles > QuestFetch::kWalkWithinTiles)
+                    // The collector has it when it is going for it or has taken it (no side effects, unlike acceptLoot).
+                    const bool listed = g_target == who || g_lootDone.count(lootKey(who)) != 0;
+                    if (listed || fetchTiles > QuestFetch::kWalkWithinTiles || f.tries >= kMaxFetchTries)
                     {
-                        s_fetchWho = who;
-                        s_fetchSince = now;
-                        s_fetchTold = false;
+                        f.since = 0;
                     }
-                    const QuestFetch::Step step = QuestFetch::next(listed, fetchTiles, now - s_fetchSince);
-                    if (step == QuestFetch::Step::WalkToIt)
+                    else if (!f.since || now - f.lastAt > 20000)
                     {
-                        if (!s_fetchTold)
+                        f.since = now;
+                        f.clicks = 0;
+                        f.told = false;
+                        ++f.tries;
+                    }
+                    if (f.since)
+                    {
+                        f.lastAt = now;
+                        QuestFetch::Step step = QuestFetch::next(false, fetchTiles, now - f.since);
+                        const bool beside = fetchTiles <= QuestFetch::kDoneWithinTiles;
+                        if (beside && f.clicks >= 3 && now - f.clickAt > 3000)
                         {
-                            s_fetchTold = true;
+                            step = QuestFetch::Step::GiveUp;     // clicked three times, still lying there
+                        }
+                        if (step == QuestFetch::Step::WalkToIt && !f.told)
+                        {
+                            f.told = true;
                             LOG("AutoAttack: quest item {:x} is not listed by the loot scan, {:.0f} tiles off: walking up to "
-                                "it (90 s at most)",
-                                who, fetchTiles);
+                                "it (90 s at most, try {} of {})",
+                                who, fetchTiles, f.tries, kMaxFetchTries);
                         }
-                        if (!ClickWalk::routing() && now - g_questAskAt > 4000)
+                        if (step == QuestFetch::Step::WalkToIt)
                         {
-                            g_questAskAt = now;
-                            ClickWalk::walkTo(npc->x, npc->y, false);
+                            if (!ClickWalk::routing() && now - g_questAskAt > 4000)
+                            {
+                                g_questAskAt = now;
+                                ClickWalk::walkTo(npc->x, npc->y, false);
+                            }
+                            MapMemory::setRoute(true, npc->x, npc->y);
+                            g_roamAt = 0;
+                            return;
                         }
-                        MapMemory::setRoute(true, npc->x, npc->y);
-                        g_roamAt = 0;
-                        return;
-                    }
-                    if (step == QuestFetch::Step::GiveUp)
-                    {
-                        LOG("AutoAttack: quest item {:x}: 90 s of walking up to it and still {:.0f} tiles off, never listed "
-                            "by the loot scan: the goal parked",
-                            who, fetchTiles);
-                        s_fetchWho = 0;
-                        questParkGoal(now, "quest item never reached");
-                        g_roamAt = 0;
-                        return;
+                        if (step == QuestFetch::Step::LeaveToLoot && beside)
+                        {
+                            // Next to it and the collector never takes it: the click it would give (the same order).
+                            if (f.clicks < 3 && now - f.clickAt > 2500)
+                            {
+                                f.clickAt = now;
+                                ++f.clicks;
+                                LOG("AutoAttack: quest item {:x}: next to it, clicked as the collector does (click {} of 3)", who,
+                                    f.clicks);
+                                attack(who);
+                            }
+                            g_roamAt = 0;
+                            return;
+                        }
+                        if (step == QuestFetch::Step::GiveUp)
+                        {
+                            LOG("AutoAttack: quest item {:x}: never taken by the loot scan nor by walking up to it and clicking "
+                                "it ({:.0f} tiles off, try {} of {}): the goal parked",
+                                who, fetchTiles, f.tries, kMaxFetchTries);
+                            f.since = 0;
+                            f.lastAt = 0;
+                            questParkGoal(now, "quest item never reached");
+                            g_roamAt = 0;
+                            return;
+                        }
                     }
                 }
                 who = 0;
