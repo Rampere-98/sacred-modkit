@@ -30,6 +30,7 @@
 #include <string>
 #include <deque>
 #include <memory>
+#include <new>
 #include <unordered_map>
 #include <unordered_set>
 #include <tuple>
@@ -2670,7 +2671,9 @@ namespace
     // map for a moment each minute (seen live 2026-11-09).
     struct SaveCopy
     {
-        std::vector<std::pair<uint64_t, Chunk>> chunks;
+        // Each chunk on its own (9 KB): the copy never asks for one block of the whole map (46-55 MB, the address space's
+        // largest free piece cut several times an hour: the analyst, 21-12).
+        std::vector<std::pair<uint64_t, std::unique_ptr<Chunk>>> chunks;
         std::vector<Landmark> landmarks;
         std::vector<std::pair<uint32_t, std::string>> names;
         std::vector<Sighting> sightings;
@@ -2685,14 +2688,18 @@ namespace
         {
             return;
         }
-        std::vector<char> buffer(1 << 20);
+        // One buffer kept for every save, not a megabyte asked for each time (the lock keeps a save written at once
+        // from sharing it with the thread's).
+        static std::mutex s_writeLock;
+        static std::vector<char> buffer(1 << 20);
+        const std::lock_guard writing(s_writeLock);
         std::setvbuf(f, buffer.data(), _IOFBF, buffer.size());
         for (const auto& [ck, chunk] : copy.chunks)
         {
             const int layer = layerOfKey(ck), cx = txOfKey(ck), cy = tyOfKey(ck);
             for (int i = 0; i < kChunkSide * kChunkSide; ++i)
             {
-                const Cell& c = chunk.cells[i];
+                const Cell& c = chunk->cells[i];
                 if (c.known())
                 {
                     std::fprintf(f, "%d %d %d %u %u %06x %u %u %u %u\n", layer, cx * kChunkSide + (i & (kChunkSide - 1)),
@@ -2731,14 +2738,23 @@ void MapMemory::save(uint32_t now, uint32_t minMs)
         {
             return;
         }
-        copy->chunks.reserve(g_chunks.size());
-        for (const auto& [ck, chunk] : g_chunks)
+        try
         {
-            copy->chunks.emplace_back(ck, *chunk);
+            copy->chunks.reserve(g_chunks.size());      // 16 bytes a chunk: 80 KB
+            for (const auto& [ck, chunk] : g_chunks)
+            {
+                copy->chunks.emplace_back(ck, std::make_unique<Chunk>(*chunk));
+            }
+            copy->landmarks = g_landmarks;
+            copy->names.assign(g_kindNames.begin(), g_kindNames.end());
+            copy->sightings.assign(g_sightings.begin(), g_sightings.end());
         }
-        copy->landmarks = g_landmarks;
-        copy->names.assign(g_kindNames.begin(), g_kindNames.end());
-        copy->sightings.assign(g_sightings.begin(), g_sightings.end());
+        catch (const std::bad_alloc&)
+        {
+            // No memory for the copy: the map stays dirty and is tried again at the next save.
+            LOG("MapMemory: no memory to copy the map for saving: tried again later");
+            return;
+        }
         g_dirty = false;
         g_savedAt = now;
     }
