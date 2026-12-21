@@ -26,11 +26,17 @@ namespace VillaCellar
     }
 
     // `rein_pos`: the tile to step on from outside; `rein_ziel`: where it lands inside; `raus_ziel`: where leaving lands outside.
-    // Names that start with «tp» belong to the old reader and are left to it.
+    // Names that start with «tp» belong to the old reader and are left to it. Only houses and cellars count: a name must
+    // start with «rg» or «R1» (review 21-12, T-1: Goodie_*, pos_Goodie*, PD_* and R24_SP_* also end in _rein_ziel/_raus_ziel
+    // and are bonus caves, passes and start points, not interiors: 8 interiors, not 20).
     inline Parsed parse(std::string_view name)
     {
         Parsed p;
         if (name.size() < 2 || name.substr(0, 2) == "tp")
+        {
+            return p;
+        }
+        if (name.substr(0, 2) != "rg" && name.substr(0, 2) != "R1")
         {
             return p;
         }

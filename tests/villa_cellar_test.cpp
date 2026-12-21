@@ -25,6 +25,14 @@ int main()
     CHECK(parse("rg16_villakeller1_raus_ziel").part == Part::OutLanding);
     CHECK(parse("rgHS_villakeller1_raus_ziel").key == "rgHS_villakeller1");
     CHECK(parse("R14_MH_1_rein_ziel").key == "R14_MH_1");
+    CHECK(parse("R10_MH_2_raus_ziel").part == Part::OutLanding);
+    CHECK(parse("R10_MH_2_raus_ziel").key == "R10_MH_2");
+    // T-1: bonus caves, passes and start points share the suffixes but are not interiors.
+    CHECK(parse("Goodie_01_rein_ziel").part == Part::None);
+    CHECK(parse("Goodie_03a_raus_ziel").part == Part::None);
+    CHECK(parse("pos_Goodie_07a_rein_ziel").part == Part::None);
+    CHECK(parse("PD_R9_R10a_rein_ziel").part == Part::None);
+    CHECK(parse("R24_SP_1_raus_ziel").part == Part::None);
     CHECK(parse("tpreinz14.5a").part == Part::None);          // the old reader's
     CHECK(parse("pos_ziel1113").part == Part::None);
     CHECK(parse("x").part == Part::None);
