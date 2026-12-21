@@ -1,10 +1,12 @@
 // Tests for SkipLine (src/game/skip_line.h), one line of SacredBild-skips.txt.
 // Build: g++ -std=c++20 -Wall -Wextra -Isrc/game tests/skip_line_test.cpp -o skip_line_test && ./skip_line_test
+#include "dead_goal.h"
 #include "skip_line.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 
 using namespace SkipLine;
 
@@ -97,6 +99,32 @@ int main()
         const int cols = std::sscanf("15058 3 40 7 1 5000 9 2 3 1800003600", "%d %d %d %d %d %lu %d %d", &number, &count,
                                      &level, &done, &failed, &left, &untilDone, &dead);
         CHECK(cols == 8 && number == 15058 && left == 5000ul && untilDone == 9 && dead == 2);
+    }
+    // 8. DeadGoal's step survives a restart of the process (review 21-12, D1): `dead` is the 8th column and the park's end
+    //    the 10th (wall clock), written by writeSkips and read by readSkips. A 12 h park written, read again 1 h later.
+    {
+        DeadGoal::State st;
+        uint32_t tick = 100000;
+        std::optional<uint32_t> last;
+        DeadGoal::Result r;
+        for (int i = 0; i < 4; ++i)   // warnings 1..4: the 4th is the 12 h step
+        {
+            r = DeadGoal::decide(1113, tick, last, st);
+            last = tick;
+            tick += DeadGoal::kDebounceMs + 1000;
+        }
+        CHECK(st.dead == 4 && r.hours == 4);   // 1 h, 2 h, 4 h: the third penalty (dead 4) is 4 h
+        r = DeadGoal::decide(1113, tick, last, st);
+        CHECK(st.dead == 5 && r.hours == 12);
+        const unsigned long leftMs = static_cast<unsigned long>(st.until - tick);
+        char text[160];
+        std::snprintf(text, sizeof(text), "1113 0 40 0 0 %lu 0 %d 0 %lld", leftMs, st.dead, endUnix(leftMs, kNow));
+        Line l;
+        CHECK(parse(text, kNow + 3600, l));   // the process restarted an hour later
+        CHECK(l.dead == 5 && l.left == 11 * kHourMs);
+        st.dead = l.dead;                     // and the next warning goes on to the 24 h step
+        r = DeadGoal::decide(1113, 5000, std::nullopt, st);
+        CHECK(st.dead == 6 && r.hours == 24);
     }
 
     if (g_failed)
