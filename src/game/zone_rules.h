@@ -22,6 +22,14 @@ namespace ZoneRules
         return quests > 0 || enemies >= 3 || chests > 0;
     }
 
+    // A chest only counts while the region is not outgrown: the same 5-level cut as for side quests. Without it a
+    // chest left in a low region keeps "worth staying" true for the whole time the hero is there (A4 18-12: 860
+    // verdicts with 0 goals, 0 enemies, 1 chest, hero 5+ levels above the region). Quests and enemies are unaffected.
+    inline constexpr int chestsCounted(int chests, int zoneHi, int heroLevel)
+    {
+        return zoneHi + 5 <= heroLevel ? 0 : chests;
+    }
+
     // Not back to a region far below the hero for a quest merely offered (a report is still handed in; the caller
     // checks that).
     inline constexpr bool signRegionTooLow(int signHi, int heroLevel)

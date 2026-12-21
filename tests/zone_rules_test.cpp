@@ -43,6 +43,17 @@ int main()
     CHECK(worthStaying(1, 0, 0));
     CHECK(worthStaying(0, 0, 1));
 
+    // chestsCounted: a chest in a region 5+ levels below the hero does not keep the zone "worth staying".
+    CHECK(chestsCounted(1, 18, 41) == 0); // A4 18-12: region 8-18, hero 41
+    CHECK(chestsCounted(1, 30, 36) == 0); // A5 18-12: region 12 (10-30), hero 36
+    CHECK(chestsCounted(1, 30, 35) == 0); // boundary: 30 + 5 = 35 <= 35
+    CHECK(chestsCounted(1, 30, 34) == 1); // 4 levels below: still counts
+    CHECK(chestsCounted(0, 30, 34) == 0);
+    CHECK(chestsCounted(1, 40, 36) == 1); // region above the hero
+    CHECK(!worthStaying(0, 0, chestsCounted(1, 18, 41)));
+    CHECK(worthStaying(1, 0, chestsCounted(1, 18, 41)));  // a quest goal still keeps it
+    CHECK(worthStaying(0, 3, chestsCounted(1, 18, 41)));  // fitting enemies still keep it
+
     // signRegionTooLow: the Daemon, level 13, region 2 (levels 4-7): 7 + 5 = 12 <= 13 -> not back.
     CHECK(signRegionTooLow(7, 13));
     CHECK(signRegionTooLow(8, 13));  // boundary: 8 + 5 = 13 <= 13

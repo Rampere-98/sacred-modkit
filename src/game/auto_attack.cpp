@@ -6353,6 +6353,10 @@ namespace
             }
         }
         z.chests = g_chestBuilding && inZone(g_chestX, g_chestY) ? 1 : 0;
+        if (z.hi > 0)   // a chest of a region the hero outgrew does not keep it worth staying (the loot route still takes it)
+        {
+            z.chests = ZoneRules::chestsCounted(z.chests, z.hi, heroLevel);
+        }
         z.worth = ZoneRules::worthStaying(z.quests, z.enemies, z.chests);
         if (!z.worth)
         {
