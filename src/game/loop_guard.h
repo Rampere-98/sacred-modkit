@@ -65,4 +65,10 @@ namespace LoopGuard
     {
         return barred(uses, goalKey, now, 12, 1800000, 3600000);
     }
+
+    // Twelve shut doors used near the same goal in 30 min (a town's doors in turn): left an hour.
+    inline bool goalDoorsBarred(const std::vector<Use>& uses, uint64_t goalKey, uint32_t now)
+    {
+        return barred(uses, goalKey, now, 12, 1800000, 3600000);
+    }
 }

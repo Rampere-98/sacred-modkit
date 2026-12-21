@@ -7362,6 +7362,15 @@ namespace
 
     bool doorNearGoal(DWORD now, int32_t x, int32_t y)
     {
+        // Twelve doors used near the same goal in 30 min is a town's doors gone round with no way nearer: left an hour,
+        // the caller's entranceNearGoal and «no way found» take it from there (LoopGuard).
+        static std::vector<LoopGuard::Use> s_goalDoors;
+        const uint64_t doorGoalKey = (static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int>(x / kTileSize) / 8)) << 32) |
+                                     static_cast<uint32_t>(static_cast<int>(y / kTileSize) / 8);
+        if (LoopGuard::goalDoorsBarred(s_goalDoors, doorGoalKey, now))
+        {
+            return false;
+        }
         // Within 8 tiles of the goal first; then 30, a castle's gate far from the one inside (the quests' session,
         // 2026-11-16, docs/Misiones-tope-40.md: Baron DeMordrey at 1676,2352, the castle's way in 29 tiles off).
         DoorNearGoal goal{x, y, 8.0};
@@ -7424,6 +7433,7 @@ namespace
                 }
             }
         }
+        LoopGuard::note(s_goalDoors, doorGoalKey, now);
         g_doorTried[door.id] = now;
         g_doorHoldUntil = now + 1500;
         LOG("AutoAttack: no nearer to tile {},{}: the shut door {:x} near it used", static_cast<int>(x / kTileSize),

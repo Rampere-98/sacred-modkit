@@ -117,6 +117,30 @@ int main()
         CHECK(u.front().key == 84);
         CHECK(!barred(u, 99, 100, 0, 1000, 1000));
     }
+    // 9. A town's doors in turn near one goal: eleven in 30 min are a search, the twelfth bars them for an hour.
+    {
+        std::vector<Use> u;
+        const uint64_t goal = (300ull << 32) | 417;
+        uint32_t t = 0;
+        for (int i = 0; i < 11; ++i)
+        {
+            note(u, goal, t += 2 * MIN);
+        }
+        CHECK(!goalDoorsBarred(u, goal, t + 1));
+        note(u, goal, t += 2 * MIN);
+        CHECK(goalDoorsBarred(u, goal, t + 1));
+        CHECK(goalDoorsBarred(u, goal, t + 59 * MIN));
+        CHECK(!goalDoorsBarred(u, goal, t + 61 * MIN));
+        CHECK(!goalDoorsBarred(u, goal + 1, t + 1));   // another goal is not touched
+        // Twelve doors over more than 30 min (one every 3 min) are not a loop.
+        std::vector<Use> v;
+        uint32_t s = 0;
+        for (int i = 0; i < 12; ++i)
+        {
+            note(v, goal, s += 3 * MIN);
+        }
+        CHECK(!goalDoorsBarred(v, goal, s + 1));
+    }
     if (g_failed)
     {
         std::printf("loop_guard_test: %d failed\n", g_failed);
