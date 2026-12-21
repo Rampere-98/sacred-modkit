@@ -5787,7 +5787,9 @@ namespace
                 in.holdsInRow = g_holdsInRow;
                 if (GoalHold::hold(in))
                 {
-                    if (static_cast<int32_t>(blockEnd - g_holdUntil) > 5000)    // a block not counted yet
+                    // a block not counted yet (0: none counted in this window; GetTickCount's high bit after 24.8 days up
+                    // would make the difference below negative and the count never start)
+                    if (g_holdUntil == 0 || static_cast<int32_t>(blockEnd - g_holdUntil) > 5000)
                     {
                         g_holdUntil = blockEnd;
                         ++g_holdsInRow;
