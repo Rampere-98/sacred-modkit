@@ -5623,7 +5623,7 @@ namespace
             }
             for (const QuestGiver& q : kQuestGivers)
             {
-                if (!CampaignScope::inCampaign(campaign, q.number))
+                if (!CampaignScope::inCampaign(campaign, q.number, q.region))
                 {
                     continue;
                 }
@@ -5667,12 +5667,12 @@ namespace
                 LOG("AutoAttack: campaign {}: {} of {} quest givers left out (another campaign's quests)",
                     campaign == 1 ? "Underworld" : campaign == 0 ? "Sacred" : "?",
                     std::count_if(std::begin(kQuestGivers), std::end(kQuestGivers),
-                                  [campaign](const QuestGiver& gv) { return !CampaignScope::inCampaign(campaign, gv.number); }),
+                                  [campaign](const QuestGiver& gv) { return !CampaignScope::inCampaign(campaign, gv.number, gv.region); }),
                     std::size(kQuestGivers));
             }
             for (const QuestGiver& q : kQuestGivers)
             {
-                if (!CampaignScope::inCampaign(campaign, q.number))
+                if (!CampaignScope::inCampaign(campaign, q.number, q.region))
                 {
                     continue;
                 }
@@ -6017,7 +6017,7 @@ namespace
                 for (const QuestGiver& q : kQuestGivers)
                 {
                     if (!mine || q.number == g.number || std::abs(q.x - mine->x) > 3 || std::abs(q.y - mine->y) > 3 ||
-                        !CampaignScope::inCampaign(campaign, q.number))
+                        !CampaignScope::inCampaign(campaign, q.number, q.region))
                     {
                         continue;
                     }

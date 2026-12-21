@@ -34,14 +34,22 @@ int main()
     CHECK(!inCampaign(0, 15082));
     CHECK(!inCampaign(0, 15083));
     CHECK(!inCampaign(0, 15084));
-    CHECK(std::size(kUnderworldQuests) == 12u);
+    CHECK(!inCampaign(0, 10254));    // region 55, added to the list on 21-12
+    CHECK(std::size(kUnderworldQuests) == 13u);
     // DQ_15025 (Alkazaba, region 52) is Sacred's; so are the neighbours of the list and ordinary quests.
     CHECK(inCampaign(0, 15025));
-    CHECK(inCampaign(0, 10254));
     CHECK(inCampaign(0, 15077));
     CHECK(inCampaign(0, 15085));
     CHECK(inCampaign(0, 901));
     CHECK(inCampaign(0, 0));
+    // A giver's region of 53 or over is the Underworld's whatever the number; 51 and 52 are shared.
+    CHECK(!inCampaign(0, 7614, 55));
+    CHECK(!inCampaign(0, 11110, 54));
+    CHECK(!inCampaign(0, 9999, 53));
+    CHECK(inCampaign(0, 9999, 52));
+    CHECK(inCampaign(0, 15025, 52));    // Sacred's, region 52
+    CHECK(inCampaign(0, 901, -1));
+    CHECK(inCampaign(1, 7614, 55));     // the Underworld hero keeps them
     // Underworld campaign keeps its own and the shared ones.
     CHECK(inCampaign(1, 10252));
     CHECK(inCampaign(1, 15082));
