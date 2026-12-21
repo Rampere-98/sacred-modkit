@@ -8,6 +8,7 @@
 #include "game/goal_hold.h"
 #include "game/horse_jam.h"
 #include "game/loop_guard.h"
+#include "game/loot_rules.h"
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
 #include "game/quest_order_rules.h"
@@ -657,7 +658,10 @@ namespace
         const bool goldEnough = hero && static_cast<uint64_t>(heroGold) >=
                                             static_cast<uint64_t>(Config::autoAttack.rarityGoldPerLevel) * std::max(heroLevel, 1);
         const bool droppedGold = object && (*reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(object) + 0x14) & 0x00100000);
-        if (loot == Loot::Item && goldEnough && !droppedGold && isEquipment(object) && !Gear::heroWeapon(id) &&
+        // A quest's axe or sword is equipment but no loot: never left by grade (15054, 15042, 154 of A4/A5, 16-18-12:
+        // «white, below the grade asked for, left lying» and the quest never done; LootRules, unit-tested in CI).
+        const bool questItem = questThing(object);
+        if (loot == Loot::Item && !questItem && goldEnough && !droppedGold && isEquipment(object) && !Gear::heroWeapon(id) &&
             (Config::autoAttack.minRarity > 0 || !Config::autoAttack.keepSets))
         {
             const int grade = Gear::grade(id, true);
@@ -686,7 +690,7 @@ namespace
         {
             // A piece worth the trouble lying about: Gear drops the worst it would sell anyway to take it (the player,
             // 2026-11-16: «se están dejando en el suelo muchos objetos útiles»).
-            if (isEquipment(object))
+            if (isEquipment(object) || questItem)   // a quest item asks for room too (15016's bag of herbs)
             {
                 Gear::wantRoomFor(id);
             }

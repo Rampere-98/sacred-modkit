@@ -2018,7 +2018,10 @@ namespace
             }
         }
         int gw = 0, gh = 0;
-        const int groundGrade = gradeOf(ground, true);
+        // A quest item lying about (a quest's axe, a bag of herbs) is worth more than any piece: it takes the worst one
+        // whatever its own grade (15054, 15016 of A4/A5, 16-18-12).
+        const bool questGround = (flagsOf(ground) & kQuestItem) != 0;
+        const int groundGrade = questGround ? 99 : gradeOf(ground, true);
         if (groundGrade < 2 || !sizeOf(ground, gw, gh))
         {
             return false;
