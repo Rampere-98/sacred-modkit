@@ -239,6 +239,23 @@ bool AgentCursor::reach(const Aim& aim)
     }
     if (tick - g_aimAt > kGiveUpMs || tick - s_heldSince > 2 * kGiveUpMs)
     {
+        // What the holds cost, told once in 10 min (the analyst, 21-12: the line below is told once a minute at most, so
+        // its count is a floor): the orders that went out unaimed and the ms each had been held.
+        static DWORD s_heldMs = 0, s_summaryAt = 0;
+        static unsigned s_heldTimes = 0;
+        if (!s_summaryAt)
+        {
+            s_summaryAt = tick;
+        }
+        ++s_heldTimes;
+        s_heldMs += tick - s_heldSince;
+        if (tick - s_summaryAt >= 600000)
+        {
+            LOG("AgentCursor: held {} times, {} ms in all, in the last 10 min", s_heldTimes, s_heldMs);
+            s_heldTimes = 0;
+            s_heldMs = 0;
+            s_summaryAt = tick;
+        }
         s_heldSince = 0;
         static DWORD s_told = 0;
         if (GetTickCount() - s_told > 60000)

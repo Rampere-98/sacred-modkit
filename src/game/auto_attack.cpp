@@ -10,6 +10,7 @@
 #include "game/closer_fallback.h"
 #include "game/loop_guard.h"
 #include "game/main_obsolete.h"
+#include "game/look_cut.h"
 #include "game/look_wait.h"
 #include "game/loot_rules.h"
 #include "game/no_node_goal.h"
@@ -3885,6 +3886,7 @@ namespace
         double cost = 0.0;          // in the band: tiles of way + 15 a place after the band's first in the order
         int book = -1;              // journal goals: its place in the quest book (chapter tab, then record), -1 none
     };
+    int g_signsNear = 0;    // quest signs (?!, !, ?) within 60 tiles of the hero, as of the last pass (for LookCut)
 
     // The quest's number: DQ_<n> is n; R<rr>NQ<qq> is 100*rr + qq, but region 1's are 150 + qq (the journal's own
     // titles in every copy's logs, 2026-11-16: 151 «Ojos de lobo» R01NQ01, 302 «Ladrones de ganado» R03NQ02, 1002
@@ -7257,6 +7259,7 @@ namespace
                     yellow += q.yellow;
                 }
             }
+            g_signsNear = close[0] + close[1] + close[2];
             static int told = -1;
             const int seen = close[0] | close[1] << 8 | close[2] << 16 | yellow << 24 | targets << 28;
             if (seen != told)
@@ -7656,6 +7659,24 @@ namespace
     {
         static DWORD s_waitSince = 0, s_goOnUntil = 0;
         static int s_missedInRow = 0;   // waits in a row it never caught up in
+        // What the waits cost, told once in 10 min (the analyst, 21-12: the log never said when a short wait ended).
+        static DWORD s_waitedMs = 0, s_summaryAt = 0;
+        static int s_waits = 0, s_giveUps = 0;
+        if (!s_summaryAt)
+        {
+            s_summaryAt = now;
+        }
+        if (now - s_summaryAt >= 600000)
+        {
+            if (s_waits)
+            {
+                LOG("AutoAttack: companion waited {} ms in {} waits in the last 10 min ({} did not come up)", s_waitedMs,
+                    s_waits, s_giveUps);
+            }
+            s_waitedMs = 0;
+            s_waits = s_giveUps = 0;
+            s_summaryAt = now;
+        }
         if (s_goOnUntil && static_cast<int>(now - s_goOnUntil) < 0)
         {
             return false;
@@ -7683,6 +7704,8 @@ namespace
             // a fight now and then; a player does not stop every few steps for the hireling).
             if (s_waitSince)
             {
+                s_waitedMs += now - s_waitSince;
+                ++s_waits;
                 s_goOnUntil = now + 45000;
                 s_missedInRow = 0;
             }
@@ -7699,6 +7722,9 @@ namespace
             // Each miss in a row a longer while on, up to 5 min (the stuck solver, 2026-11-24: A8 725 waits, A1 236,
             // against 8-44 in the copies that did most quests; a companion that never keeps up is not waited for).
             s_missedInRow = std::min(s_missedInRow + 1, 5);
+            s_waitedMs += now - s_waitSince;
+            ++s_waits;
+            ++s_giveUps;
             LOG("AutoAttack: the companion did not come up in 8 s ({:.0f} tiles): going on for {} min", farthest,
                 s_missedInRow);
             s_waitSince = 0;
@@ -11711,10 +11737,22 @@ namespace
                     s_waitLogged = true;
                     LOG("AutoAttack: look wait over: {} after {} s", LookWait::name(why), (now - s_insideSince) / 1000);
                 }
-                if (now - s_insideSince < LookWait::kMaxMs)
+                // Cut to 8 s when nothing here can answer: no escort, no creature named, no quest sign near (the analyst,
+                // 21-12: of 102 / 184 waits of 30 s in A4 / A5 only 5 / 5 gave anything, 3 / 2 of them within 10 s).
+                LookCut::Goal cut;
+                cut.escort = Lore::questKind() == Lore::QuestKind::Escort;
+                cut.creatureGoal = who != 0xFFFFFFFFu;
+                cut.signNear = g_signsNear > 0;
+                const uint32_t waitMs = LookCut::indoorWaitMs(cut);
+                if (now - s_insideSince < waitMs)
                 {
                     g_roamAt = now;
                     return;
+                }
+                if (waitMs < LookWait::kMaxMs && !s_waitLogged)
+                {
+                    s_waitLogged = true;
+                    LOG("AutoAttack: look wait over: quiet after {} s", waitMs / 1000);
                 }
             }
             // By the journal's text, or by the quest's number (docs/QUESTS.md's table, the «matar» rows: the text's
@@ -11731,7 +11769,8 @@ namespace
             const bool killByNumber = !g_questBook.empty() && goalWalked().kind == GoalKind::Journal &&
                                       std::find(std::begin(kKillQuests), std::end(kKillQuests), goalWalked().number) !=
                                           std::end(kKillQuests);
-            if ((Lore::questKind() == Lore::QuestKind::Kill && !goalIsQuestItem) || killByNumber)
+            const bool killQuest = (Lore::questKind() == Lore::QuestKind::Kill && !goalIsQuestItem) || killByNumber;
+            if (killQuest)
             {
                 if (!g_questSeekUntil || static_cast<int>(now - g_questSeekUntil) > 60000)
                 {
@@ -11761,14 +11800,21 @@ namespace
                     s_lookKey = lookKey;
                     s_lookSince = now;
                 }
-                else if (now - s_lookSince > 360000)
+                else if (LookCut::Goal lookCut{Lore::questKind() == Lore::QuestKind::Escort, killQuest, who != 0xFFFFFFFFu,
+                                               g_signsNear > 0, false};
+                         now - s_lookSince > LookCut::outdoorLimitMs(lookCut))
                 {
-                    blockTile(lookKey, now + 1800000, "6 min around the goal, nothing met");
+                    // 2 min when the goal can only be a place (no escort, kill, creature named or sign near), else the 6 min.
+                    const bool quietLook = LookCut::outdoorLimitMs(lookCut) == LookCut::kOutdoorQuietMs;
+                    blockTile(lookKey, now + 1800000,
+                              quietLook ? "2 min around the goal, nothing met" : "6 min around the goal, nothing met");
                     s_lookSince = 0;
-                    LOG("AutoAttack: 6 min around the goal {},{} (quest {}) with neither a fight nor the journal moving: "
+                    LOG("AutoAttack: {} min around the goal {},{} (quest {}) with neither a fight nor the journal moving: "
                         "left 30 min",
-                        static_cast<int>(looked.x / kTileSize), static_cast<int>(looked.y / kTileSize), looked.number);
-                    Findings::note("quest", looked.x, looked.y, "a goal never met: 6 min around it, left 30 min");
+                        quietLook ? 2 : 6, static_cast<int>(looked.x / kTileSize), static_cast<int>(looked.y / kTileSize),
+                        looked.number);
+                    Findings::note("quest", looked.x, looked.y, "a goal never met: {} min around it, left 30 min",
+                                   quietLook ? 2 : 6);
                     deadGoal(looked.number, now);
                     g_roamAt = 0;
                     return;
