@@ -14,6 +14,7 @@
 #include "game/loot_rules.h"
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
+#include "game/portal_join.h"
 #include "game/quest_fetch.h"
 #include "game/quest_order_rules.h"
 #include "game/skip_line.h"
@@ -8323,6 +8324,7 @@ namespace
         DWORD onTileSince = 0;      // on the portal's tile since (0: not)
         DWORD farAt = 0;            // the hero last more than 60 tiles from the portal (the 10 min count from there)
         DWORD offWaySince = 0;      // a portal to join out of the way of the goals travelled to since (0: on the way)
+        bool dedicated = false;     // armed by dedicatedJoinPortal (PortalJoin): a trip made to join it, not one on the way
     };
     PortalTrip g_portalTrip;
     std::unordered_map<int, DWORD> g_portalLeftUntil;   // portal id -> not used again before this tick
@@ -8383,6 +8385,95 @@ namespace
         return net == -2.0f ? MapMemory::routeTiles(0, ax, ay, bx, by) : net;
     }
 
+    // A portal to go to and join on purpose, as a player would (PortalJoin::wantsTrip; the east of the map, 38 quest
+    // places, is served by portals 10 and 11 that no copy had joined): the id, or -1 (none, or the walks are still worked
+    // out on their threads: asked again). Only walking and stepping onto the portal, never a position written. Asked at
+    // most every 3 s; the callers check there is no deadline running nor fight, and that the portal was not tried twice.
+    int dedicatedJoinPortal(DWORD now, int htx, int hty, uint32_t skip)
+    {
+        static DWORD s_askedAt = 0;
+        if (s_askedAt && now - s_askedAt < 3000)
+        {
+            return -1;
+        }
+        s_askedAt = now ? now : 1;
+        if (Whereabouts::area().shutIn)
+        {
+            return -1;
+        }
+        // The open quest places of the journal in the hero's level band (at most 12).
+        std::vector<std::pair<int, int>> places;
+        for (const QuestGoal& g : g_questBook)
+        {
+            if (g.kind == GoalKind::Journal && !g.blocked && g.band)
+            {
+                places.emplace_back(static_cast<int>(g.x / kTileSize), static_cast<int>(g.y / kTileSize));
+                if (places.size() >= 12)
+                {
+                    break;
+                }
+            }
+        }
+        if (static_cast<int>(places.size()) < PortalJoin::kMinGoals)
+        {
+            return -1;
+        }
+        const uint32_t unavailable = Portals::joined() | skip;
+        for (int id = 0; id < Portals::kCount; ++id)
+        {
+            if (unavailable & (1u << id))
+            {
+                continue;
+            }
+            int ftx = 0, fty = 0;
+            Portals::tile(id, ftx, fty);
+            // As the crow flies first (the walks are worked out on a thread and kept): places much nearer the portal.
+            int nearer = 0;
+            for (const auto& [px, py] : places)
+            {
+                const double crowHero = std::hypot(px - htx, py - hty);
+                if (crowHero >= PortalJoin::kMinSavingTiles && std::hypot(px - ftx, py - fty) <= 0.8 * crowHero)
+                {
+                    ++nearer;
+                }
+            }
+            if (nearer < PortalJoin::kMinGoals)
+            {
+                continue;
+            }
+            const float toPortal = walkTilesBetween(htx, hty, ftx, fty);
+            if (toPortal < 0.0f)
+            {
+                continue;   // -1 worked out still, -2 no known way there
+            }
+            PortalJoin::Goal goals[12];
+            int n = 0;
+            bool pending = false;
+            for (const auto& [px, py] : places)
+            {
+                const float walk = walkTilesBetween(htx, hty, px, py);
+                const float fromPortal = walkTilesBetween(ftx, fty, px, py);
+                if (walk == -1.0f || fromPortal == -1.0f)
+                {
+                    pending = true;
+                    break;
+                }
+                if (fromPortal < 0.0f)
+                {
+                    continue;   // no known way from the portal to this place
+                }
+                Portals::Plan plan;
+                Portals::plan(htx, hty, px, py, skip, walk > 0.0f ? walk : 0.0, plan);
+                goals[n++] = {plan.through > 0.0 ? plan.through : plan.walk, static_cast<double>(fromPortal)};
+            }
+            if (!pending && PortalJoin::wantsTrip(toPortal, goals, n))
+            {
+                return id;
+            }
+        }
+        return -1;
+    }
+
     // The tile to walk to instead of the goal while a portal is on the way: true with it in (px, py) (world).
     bool portalLeg(DWORD now, const cCreature* self, int32_t x, int32_t y, int32_t& px, int32_t& py)
     {
@@ -8424,9 +8515,22 @@ namespace
                 g_portalTrip.onTileSince = 0;
                 g_portalTrip.goal = ~0ull;  // the goal weighed again with this portal
             }
+            else if (g_portalTrip.dedicated &&
+                     std::any_of(g_questBook.begin(), g_questBook.end(), [](const QuestGoal& q) { return q.minutesLeft > 0; }))
+            {
+                // A quest with a deadline began while the trip to join it was made on purpose: the quest first.
+                LOG("AutoAttack: portal {}: the trip to join it is left, a quest has a deadline running", from);
+                if (g_portalJoinTries[from])
+                {
+                    --g_portalJoinTries[from];
+                }
+                g_portalLeftUntil[from] = now + 300000;
+                Portals::disarm();
+                g_portalTrip.onTileSince = 0;
+            }
             else if (const double more = std::hypot(htx - ftx, hty - fty) + std::hypot(ftx - gtx, fty - gty) -
                                          std::hypot(htx - gtx, hty - gty);
-                     more <= 90.0)
+                     more <= PortalJoin::kDropExtraTiles)
             {
                 g_portalTrip.offWaySince = 0;
             }
@@ -8434,7 +8538,8 @@ namespace
             {
                 g_portalTrip.offWaySince = now;     // another errand's goal for a moment (A3: two goals in turn each look)
             }
-            else if (now - g_portalTrip.offWaySince > 15000)
+            else if (PortalJoin::drop({more, std::hypot(htx - ftx, hty - fty),
+                                       static_cast<uint32_t>(now - g_portalTrip.offWaySince), g_portalTrip.dedicated}))
             {
                 // The goal changed for good and the portal is no longer on the way: left for another time (tried again).
                 LOG("AutoAttack: portal {}: not joined, {:.0f} tiles out of the way to the goal now at {},{}", from, more,
@@ -8507,10 +8612,21 @@ namespace
                                        [](const QuestGoal& g) { return g.minutesLeft > 0; });
         const bool fighting = (g_lastTargetAt && now - g_lastTargetAt < 10000) || (g_lastHurtAt && now - g_lastHurtAt < 10000);
         double extra = 0.0;
-        if (const int joinId = timed || fighting ? -1
-                                                 : Portals::unjoinedOnTheWay(htx, hty, gtx, gty, 60.0,
-                                                                             skip | portalsTriedOut(), extra);
-            joinId >= 0)
+        bool dedicatedJoin = false;
+        int joinId = timed || fighting ? -1
+                                       : Portals::unjoinedOnTheWay(htx, hty, gtx, gty, 60.0, skip | portalsTriedOut(), extra);
+        if (joinId < 0 && !timed && !fighting)
+        {
+            // Not on the way to this goal, but worth a trip of its own for the places it serves (PortalJoin::wantsTrip).
+            joinId = dedicatedJoinPortal(now, htx, hty, skip | portalsTriedOut());
+            if (joinId >= 0)
+            {
+                dedicatedJoin = true;
+                Portals::tile(joinId, ftx, fty);
+                extra = std::hypot(htx - ftx, hty - fty) + std::hypot(ftx - gtx, fty - gty) - std::hypot(htx - gtx, hty - gty);
+            }
+        }
+        if (joinId >= 0)
         {
             Portals::tile(joinId, ftx, fty);
             // Only with a walk there (A7, 2026-11-16: in a cave whose floor lies at 4890,4315 on layer 0, portal 6 looked
@@ -8520,13 +8636,15 @@ namespace
             {
                 ++g_portalJoinTries[joinId];
                 LOG("AutoAttack: portal {} at {},{} ({:.0f} tiles, {:.0f} more on the way to {},{}) not joined yet (the "
-                    "hero's portals {:x}): stepping onto it (try {} of 2)",
+                    "hero's portals {:x}): {} (try {} of 2)",
                     joinId, ftx, fty, std::hypot(htx - ftx, hty - fty), extra, gtx, gty, Portals::joined(),
+                    dedicatedJoin ? "walking there to join it: it serves several quest places" : "stepping onto it",
                     g_portalJoinTries[joinId]);
                 g_portalTrip.since = now;
                 g_portalTrip.onTileSince = 0;
                 g_portalTrip.farAt = 0;
                 g_portalTrip.offWaySince = 0;
+                g_portalTrip.dedicated = dedicatedJoin;
                 Portals::arm(joinId, -1);
                 px = tileMiddle(ftx);
                 py = tileMiddle(fty);
