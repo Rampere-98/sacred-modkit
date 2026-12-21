@@ -8,6 +8,7 @@
 #include "game/goal_hold.h"
 #include "game/horse_jam.h"
 #include "game/loop_guard.h"
+#include "game/look_wait.h"
 #include "game/loot_rules.h"
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
@@ -10961,12 +10962,25 @@ namespace
             if (layer != 0)
             {
                 static DWORD s_insideSince = 0, s_insideSeen = 0;
+                static bool s_waitLogged = false;
                 if (now - s_insideSeen > 5000)
                 {
                     s_insideSince = now;
+                    s_waitLogged = false;
                 }
                 s_insideSeen = now;
-                if (now - s_insideSince < 30000)
+                // Only measured for now (look-cableado.md, step 1): why the wait ends, to see how many of its 30 s are
+                // idle. A sign and loot are left false: they would only name the cause, the wait stays as it is.
+                LookWait::Seen seen;
+                seen.fight = g_lastTargetAt && static_cast<int>(g_lastTargetAt - s_insideSince) > 0;
+                seen.journal = g_questsDoneAt && static_cast<int>(g_questsDoneAt - s_insideSince) > 0;
+                const LookWait::End why = LookWait::over(now - s_insideSince, seen);
+                if (why != LookWait::End::None && !s_waitLogged)
+                {
+                    s_waitLogged = true;
+                    LOG("AutoAttack: look wait over: {} after {} s", LookWait::name(why), (now - s_insideSince) / 1000);
+                }
+                if (now - s_insideSince < LookWait::kMaxMs)
                 {
                     g_roamAt = now;
                     return;
