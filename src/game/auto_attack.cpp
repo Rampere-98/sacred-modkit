@@ -5303,6 +5303,18 @@ namespace
         {
             LOG("AutoAttack: quest {}: the escorted one (type {:x}) is not with the hero: looked for first", number,
                 info->second.type);
+            // Once a search (review 21-12, §36): is he there and not spoken to, or not there at all?
+            if (g_escortSeen.id && g_escortSeen.type == info->second.type && now - g_escortSeen.at < 6000)
+            {
+                LOG("AutoAttack: escort: nearest creature of type {:x}: {:x}, {:.0f} tiles from the hero", info->second.type,
+                    g_escortSeen.id,
+                    std::hypot(static_cast<double>(g_escortSeen.x - heroX), static_cast<double>(g_escortSeen.y - heroY)) /
+                        kTileSize);
+            }
+            else
+            {
+                LOG("AutoAttack: escort: no creature of type {:x} alive on the surface seen yet (the world scan has not run for this search)", info->second.type);
+            }
         }
         const auto& place = places[(search.activeMs / 240000) % places.size()];
         x = place.first;
@@ -5364,6 +5376,8 @@ namespace
         {
             if (!fresh && p.objectiveKey != c.objective)
             {
+                // Logged so the analysis can tell when a step is the objective changing (politica-de-eleccion §2.3).
+                LOG("AutoAttack: quest {}: objective changed ({:x} -> {:x}): a step", p.number, c.objective, p.objectiveKey);
                 if (g_orderSkips.erase(p.number))   // a step done: its skips in a row are over
                 {
                     g_skipsDirty = true;
@@ -7201,8 +7215,14 @@ namespace
                         *reinterpret_cast<const int32_t*>(o + 0x4D8) > 0 &&
                         *reinterpret_cast<const uint32_t*>(o + 0x10) == g_escortWantType)
                     {
-                        g_escortSeen = {*reinterpret_cast<const uint32_t*>(o + 0xC), g_escortWantType,
-                                        *reinterpret_cast<const int32_t*>(o + 0x1C), *reinterpret_cast<const int32_t*>(o + 0x20), now};
+                        // The nearest to the hero of those found in this pass (the 202 log asks for the nearest one).
+                        const int32_t ex = *reinterpret_cast<const int32_t*>(o + 0x1C), ey = *reinterpret_cast<const int32_t*>(o + 0x20);
+                        if (g_escortSeen.at != now ||
+                            std::hypot(static_cast<double>(ex - heroX), static_cast<double>(ey - heroY)) <
+                                std::hypot(static_cast<double>(g_escortSeen.x - heroX), static_cast<double>(g_escortSeen.y - heroY)))
+                        {
+                            g_escortSeen = {*reinterpret_cast<const uint32_t*>(o + 0xC), g_escortWantType, ex, ey, now};
+                        }
                     }
                     if (o && *reinterpret_cast<const uint32_t*>(o) >= 0x880000 && *reinterpret_cast<const uint32_t*>(o) < 0x8A0000 &&
                         (*reinterpret_cast<const uint32_t*>(o + 0xC) & 0xFFFF) == static_cast<uint32_t>(it - table) &&
@@ -13633,6 +13653,13 @@ void AutoAttack::onFrame()
         if (!s_talkOpenAt)
         {
             s_talkOpenAt = now;
+            // Only logged (politica-de-eleccion §2.3): how often a talk comes with the quest in hand, to decide whether
+            // it should count as a step against the skips in a row. Nothing changes.
+            if (!g_questBook.empty() && goalWalked().kind == GoalKind::Journal)
+            {
+                LOG("AutoAttack: quest {}: a talk counted as a step (only logged: the skips in a row stay); dialog of {:x}",
+                    goalWalked().number, g_talkId);
+            }
         }
         if (static_cast<int>(now - s_talkOpenAt) > 2500 && static_cast<int>(now - s_talkAnswerAt) > 3000)
         {
