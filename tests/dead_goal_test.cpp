@@ -1,6 +1,6 @@
 // Characterization tests for DeadGoal::decide (src/game/dead_goal.h), the pure core of AutoAttack::deadGoal.
 // Build: g++ -std=c++20 -Isrc/game tests/dead_goal_test.cpp -o dead_goal_test && ./dead_goal_test
-// The 1 h / 2 h / 4 h steps and the 10-min debounce come from docs/Estudio-atascos.md and SacredBild-skips.txt.
+// The 1 h / 2 h / 4 h / 12 h / 24 h steps and the 10-min debounce come from docs/Estudio-atascos.md and SacredBild-skips.txt.
 #include "dead_goal.h"
 
 #include <cstdio>
@@ -39,13 +39,13 @@ int main()
         CHECK(r.kind == Kind::First);
         CHECK(k.dead == 1 && k.until == 0);
     }
-    // 3-6. Second, third, fourth and fifth time: 1 h, 2 h, 4 h, 4 h (cap).
+    // 3-8. Second to seventh time: 1 h, 2 h, 4 h, 12 h, 24 h, 24 h (cap).
     {
         State k;
         uint32_t now = 100000;
         std::optional<uint32_t> last;
-        const uint32_t want[] = {0, 1, 2, 4, 4};
-        for (int i = 0; i < 5; ++i)
+        const uint32_t want[] = {0, 1, 2, 4, 12, 24, 24};
+        for (int i = 0; i < 7; ++i)
         {
             const auto r = decide(15016, now, last, k);
             if (i == 0)
@@ -61,7 +61,7 @@ int main()
             last = now;
             now += 20 * MIN;
         }
-        CHECK(k.dead == 5);
+        CHECK(k.dead == 7);
     }
     // 7. Two warnings under 10 min apart count once; state untouched by the second.
     {

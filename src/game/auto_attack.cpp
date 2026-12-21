@@ -4461,6 +4461,55 @@ namespace
         LOG("AutoAttack: quest order: {}: its goal came to nothing (time {}): after the whole list for {} h", number, k.dead,
             r.hours);
     }
+    // 1113 (the Elven art thief; the analyst, 21-12: 44 visits of 3-8 h, always «shut in with the goal inside the same
+    // pocket ... staying in», the goal 2 tiles past a wall of the 41-tile pocket, and never a deadGoal): the second
+    // «staying in» within 30 min is a goal that came to nothing, so the quest takes the 1, 2, 4, 12, 24 h steps like
+    // 31 and 15016. The first one tells what lies within 5 tiles of the goal (R reachable, w walkable but not reached,
+    // # not walkable, ? unknown; rows from north to south), to close the cause.
+    void stayingInGoal(int32_t number, int layer, int gtx, int gty, DWORD now)
+    {
+        if (number != 1113)
+        {
+            return;
+        }
+        static DWORD s_firstAt = 0;
+        static int s_times = 0;
+        if (!s_firstAt || now - s_firstAt > 1800000)
+        {
+            s_firstAt = now ? now : 1;
+            s_times = 0;
+        }
+        if (++s_times == 1)
+        {
+            std::string rows;
+            for (int y = gty - 5; y <= gty + 5; ++y)
+            {
+                if (!rows.empty())
+                {
+                    rows += '|';
+                }
+                for (int x = gtx - 5; x <= gtx + 5; ++x)
+                {
+                    const int reached = Whereabouts::reachable(x, y);
+                    const int walk = ClickWalk::walkable(layer, x, y);
+                    rows += reached == 1 ? 'R' : walk == 1 ? 'w' : walk == 0 ? '#' : '?';
+                }
+            }
+            const auto doors = MapMemory::doorsThatOpen(layer, gtx - 5, gty - 5, gtx + 6, gty + 6);
+            std::string doorList;
+            for (size_t i = 0; i < doors.size() && i < 4; ++i)
+            {
+                doorList += std::format(" {},{}", doors[i].first, doors[i].second);
+            }
+            LOG("AutoAttack: quest 1113: tiles within 5 of the goal {},{} (layer {}, x {}..{}, rows from y {}): {}; {} "
+                "doors that open there:{}",
+                gtx, gty, layer, gtx - 5, gtx + 5, gty - 5, rows, doors.size(), doorList);
+        }
+        if (s_times >= 2)
+        {
+            deadGoal(number, now);
+        }
+    }
     int32_t g_orderNext = 0;                                // the first of the list neither done nor failed
     int g_orderPos = 0;                                     // its place, from 1
     // The script's quest values and the givers come to, as the last pass read them (for the order's reasons).
@@ -10012,6 +10061,10 @@ namespace
                             LOG("AutoAttack: shut in with the goal {},{} inside the same pocket (its nearest reachable tile "
                                 "{},{}): staying in",
                                 gtx, gty, nx, ny);
+                            if (!g_questBook.empty())
+                            {
+                                stayingInGoal(goalWalked().number, layer, gtx, gty, now);
+                            }
                         }
                     }
                     if (!goalInPocket && Whereabouts::reachable(gtx, gty) != 1 &&
