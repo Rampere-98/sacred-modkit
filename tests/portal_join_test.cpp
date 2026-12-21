@@ -35,6 +35,12 @@ int main()
     CHECK(d(300, 81, 20000));           // just outside the commit radius
     CHECK(!d(455, 840, 600000, true));  // a trip armed on purpose is not dropped for the detour
 
+    CHECK(!d(455, 81, 600000, true));   // dedicated: never dropped for the detour, outside the commit radius too
+    CHECK(!d(455, 80, 600000, true));   // dedicated at exactly the commit radius
+    CHECK(!d(455, 80, 600000));         // the commit radius is inclusive (kCommitTiles)
+    const Goal noGain[] = {{900, 900}, {900, 900}, {900, 900}};     // the same way by both: no gain
+    CHECK(!wantsTrip(100, noGain, 3));
+
     // wantsTrip(): east of the map, portal 10 from the hub (1347 tiles of walk), 8 places gaining ~1170 each
     const Goal east10[] = {{1856, 682}, {1799, 625}, {1652, 451}, {1834, 637}, {1906, 709}, {1916, 742}, {1979, 743}, {2063, 889}};
     CHECK(wantsTrip(1347, east10, 8));

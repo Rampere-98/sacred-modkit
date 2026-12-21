@@ -8449,20 +8449,99 @@ namespace
 
     // A portal to go to and join on purpose, as a player would (PortalJoin::wantsTrip; the east of the map, 38 quest
     // places, is served by portals 10 and 11 that no copy had joined): the id, or -1 (none, or the walks are still worked
-    // out on their threads: asked again). Only walking and stepping onto the portal, never a position written. Asked at
-    // most every 3 s; the callers check there is no deadline running nor fight, and that the portal was not tried twice.
+    // out on their threads: asked again). Only walking and stepping onto the portal, never a position written. The
+    // callers check there is no deadline running nor fight; here: no escort or tier 2 goal either (review 21-12, P3), the
+    // portal not gone to twice in this copy's life (P1: kept in SacredBild-portals.txt, a load does not give new tries),
+    // and a weighing at most once a minute (P4), with a few asks again 4 s apart while the walks are worked out on their
+    // thread and at most kMaxWalkAsks route queries in each.
+    constexpr int kMaxWalkAsks = 12;
+    constexpr uint8_t kDedicatedTries = 2;
+    uint8_t g_dedicatedTries[Portals::kCount] = {};
+    bool g_dedicatedTriesRead = false;
+    std::wstring portalTriesPath()
+    {
+        const std::wstring path = skipsPath();
+        return path.substr(0, path.find_last_of(L"\\/") + 1) + L"SacredBild-portals.txt";
+    }
+    void readDedicatedTries()
+    {
+        g_dedicatedTriesRead = true;
+        if (FILE* f = _wfopen(portalTriesPath().c_str(), L"r"))
+        {
+            int id = 0, tries = 0;
+            while (std::fscanf(f, "%d %d", &id, &tries) == 2)
+            {
+                if (id >= 0 && id < Portals::kCount)
+                {
+                    g_dedicatedTries[id] = static_cast<uint8_t>(std::clamp(tries, 0, 255));
+                }
+            }
+            std::fclose(f);
+        }
+    }
+    void writeDedicatedTries()
+    {
+        if (FILE* f = _wfopen(portalTriesPath().c_str(), L"w"))
+        {
+            for (int id = 0; id < Portals::kCount; ++id)
+            {
+                if (g_dedicatedTries[id])
+                {
+                    std::fprintf(f, "%d %d\n", id, static_cast<int>(g_dedicatedTries[id]));
+                }
+            }
+            std::fclose(f);
+        }
+    }
     int dedicatedJoinPortal(DWORD now, int htx, int hty, uint32_t skip)
     {
-        static DWORD s_askedAt = 0;
-        if (s_askedAt && now - s_askedAt < 3000)
+        static DWORD s_nextAt = 0;
+        static int s_asksAgain = 0;
+        if (s_nextAt && static_cast<int>(now - s_nextAt) < 0)
         {
             return -1;
         }
-        s_askedAt = now ? now : 1;
-        if (Whereabouts::area().shutIn)
+        // Whatever the outcome below, the next weighing is a minute away unless the walks are still being worked out.
+        s_nextAt = now + 60000;
+        if (!g_dedicatedTriesRead)
+        {
+            readDedicatedTries();
+        }
+        if (Whereabouts::area().shutIn ||
+            std::any_of(g_questBook.begin(), g_questBook.end(),
+                        [](const QuestGoal& g) { return g.tier >= 2 || g.minutesLeft > 0; }))
         {
             return -1;
         }
+        int asks = 0;
+        const auto ask = [&asks](int ax, int ay, int bx, int by) {
+            if (asks >= kMaxWalkAsks)
+            {
+                return -1.0f;   // over the budget of this pass: worked out on the next
+            }
+            ++asks;
+            return walkTilesBetween(ax, ay, bx, by);
+        };
+        bool anyPending = false;
+        struct Settle
+        {
+            bool& pending;
+            int& again;
+            DWORD& next;
+            DWORD now;
+            ~Settle()
+            {
+                if (pending && again < 8)
+                {
+                    ++again;
+                    next = now + 4000;
+                }
+                else
+                {
+                    again = 0;
+                }
+            }
+        } settle{anyPending, s_asksAgain, s_nextAt, now};
         // The open quest places of the journal in the hero's level band (at most 12).
         std::vector<std::pair<int, int>> places;
         for (const QuestGoal& g : g_questBook)
@@ -8480,7 +8559,14 @@ namespace
         {
             return -1;
         }
-        const uint32_t unavailable = Portals::joined() | skip;
+        uint32_t unavailable = Portals::joined() | skip;
+        for (int id = 0; id < Portals::kCount; ++id)
+        {
+            if (g_dedicatedTries[id] >= kDedicatedTries)
+            {
+                unavailable |= 1u << id;
+            }
+        }
         for (int id = 0; id < Portals::kCount; ++id)
         {
             if (unavailable & (1u << id))
@@ -8503,9 +8589,10 @@ namespace
             {
                 continue;
             }
-            const float toPortal = walkTilesBetween(htx, hty, ftx, fty);
+            const float toPortal = ask(htx, hty, ftx, fty);
             if (toPortal < 0.0f)
             {
+                anyPending = anyPending || toPortal == -1.0f;
                 continue;   // -1 worked out still, -2 no known way there
             }
             PortalJoin::Goal goals[12];
@@ -8513,11 +8600,12 @@ namespace
             bool pending = false;
             for (const auto& [px, py] : places)
             {
-                const float walk = walkTilesBetween(htx, hty, px, py);
-                const float fromPortal = walkTilesBetween(ftx, fty, px, py);
+                const float walk = ask(htx, hty, px, py);
+                const float fromPortal = ask(ftx, fty, px, py);
                 if (walk == -1.0f || fromPortal == -1.0f)
                 {
                     pending = true;
+                    anyPending = true;
                     break;
                 }
                 if (fromPortal < 0.0f)
@@ -8578,10 +8666,12 @@ namespace
                 g_portalTrip.goal = ~0ull;  // the goal weighed again with this portal
             }
             else if (g_portalTrip.dedicated &&
-                     std::any_of(g_questBook.begin(), g_questBook.end(), [](const QuestGoal& q) { return q.minutesLeft > 0; }))
+                     std::any_of(g_questBook.begin(), g_questBook.end(),
+                                 [](const QuestGoal& q) { return q.minutesLeft > 0 || q.tier >= 2; }))
             {
-                // A quest with a deadline began while the trip to join it was made on purpose: the quest first.
-                LOG("AutoAttack: portal {}: the trip to join it is left, a quest has a deadline running", from);
+                // A deadline, an escort or a goal that fails if left began while the trip to join it was made on
+                // purpose: the quest first (review P2).
+                LOG("AutoAttack: portal {}: the trip to join it is left, a quest has a deadline running or fails if left", from);
                 if (g_portalJoinTries[from])
                 {
                     --g_portalJoinTries[from];
@@ -8707,6 +8797,11 @@ namespace
                 g_portalTrip.farAt = 0;
                 g_portalTrip.offWaySince = 0;
                 g_portalTrip.dedicated = dedicatedJoin;
+                if (dedicatedJoin)
+                {
+                    ++g_dedicatedTries[joinId];   // kept in the file: a load does not give the trip new tries (review P1)
+                    writeDedicatedTries();
+                }
                 Portals::arm(joinId, -1);
                 px = tileMiddle(ftx);
                 py = tileMiddle(fty);
