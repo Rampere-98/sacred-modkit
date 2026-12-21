@@ -1,5 +1,8 @@
 #pragma once
 
+#include "game/stuck_reload.h"
+
+#include <cstdint>
 #include <ctime>
 
 // The agents' saved games (the player, 2026-11-11): each copy SacredA<n> keeps its game in its own slot,
@@ -22,6 +25,10 @@ namespace AgentSave
     // as a death, counted toward the 10 and the last save loaded.
     void questFailed();
     void reloadStuck();     // the hero stuck in one place for minutes: its last save loaded (no death counted)
+    // The 5-min stuck check of AutoAttack: StuckReload decides (load, load the save before, hold, close); the verdict
+    // comes back so the caller can tell it. stuckMs: no progress for that long; legitWait: talking, trading, a fight
+    // about.
+    StuckReload::Verdict reloadStuck(uint32_t stuckMs, bool legitWait);
     // In the start menu: the copy's saved game loaded straight from there, as the menu's Load does (Manolito, block S
     // 2b); false with none (a new game then). Asked once a start.
     bool loadFromMenu();

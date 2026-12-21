@@ -11,6 +11,7 @@
 #include "game/map_memory.h"
 #include "game/mem_guard.h"
 #include "game/save_pace.h"
+#include "game/stuck_reload.h"
 #include "game/whereabouts.h"
 #include "input/inject.h"
 #include "log.h"
@@ -70,6 +71,13 @@ namespace
     std::atomic<unsigned> g_loads{0};   // each load asked for
     int g_sub = 0;              // the event's kind for the window's thread
     uint8_t g_causes = 0;       // SavePace::Cause bits of the save wanted (what asked for it)
+    // Where stuck reloads were made in this process (tiles): a spot that cost two loads is the cause, not the save.
+    struct ReloadSpot
+    {
+        int32_t x, y;
+    };
+    std::vector<ReloadSpot> g_reloadSpots;
+    bool g_reloadEarlier = false;   // the last save holds the jam: the save before it is loaded instead
     DWORD g_lastSaveAt = 0;     // when the last save (of any kind) was asked for, in this process
     bool g_haveSaved = false;   // g_lastSaveAt is valid
 
@@ -328,6 +336,26 @@ namespace
         return ui && (reinterpret_cast<uint32_t(__fastcall*)(void*, void*, int)>(kCanSave)(ui, nullptr, 1) & 0xFF) != 0;
     }
 
+    // Free address space now: the largest free piece and the total, in bytes.
+    void measureFreeSpace(size_t& largest, size_t& total)
+    {
+        largest = total = 0;
+        MEMORY_BASIC_INFORMATION mbi{};
+        for (auto* at = static_cast<uint8_t*>(nullptr); VirtualQuery(at, &mbi, sizeof(mbi)) == sizeof(mbi);
+             at = static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize)
+        {
+            if (mbi.State == MEM_FREE)
+            {
+                total += mbi.RegionSize;
+                largest = std::max(largest, static_cast<size_t>(mbi.RegionSize));
+            }
+            if (mbi.RegionSize == 0)
+            {
+                break;
+            }
+        }
+    }
+
     // freshProcess: the load at the copy's start, where closing frees nothing (the reviewer, 2026-12-21: a loop of
     // restarts if a new process were tight already).
     void load(DWORD now, const char* why, bool freshProcess = false)
@@ -338,20 +366,7 @@ namespace
         // again and it loads this same save with the space whole (MemGuard, unit-tested in CI).
         {
             size_t largest = 0, total = 0;
-            MEMORY_BASIC_INFORMATION mbi{};
-            for (auto* at = static_cast<uint8_t*>(nullptr); VirtualQuery(at, &mbi, sizeof(mbi)) == sizeof(mbi);
-                 at = static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize)
-            {
-                if (mbi.State == MEM_FREE)
-                {
-                    total += mbi.RegionSize;
-                    largest = std::max(largest, static_cast<size_t>(mbi.RegionSize));
-                }
-                if (mbi.RegionSize == 0)
-                {
-                    break;
-                }
-            }
+            measureFreeSpace(largest, total);
             if (!freshProcess && MemGuard::tooTightToLoad(largest >> 20, total >> 20))
             {
                 // The map written first, in this thread (its own 15-min save would be lost with the process).
@@ -589,6 +604,7 @@ void AgentSave::onFrame()
         !g_restartSave)
     {
         g_reloadWanted = false;
+        g_reloadEarlier = false;
         return;
     }
     // No save of a game played under a cheat the game does not keep in step itself (a test in a laboratory copy).
@@ -705,6 +721,17 @@ void AgentSave::onFrame()
     // 2026-11-11: A3 35 min still on open ground, alive, after buying a horse).
     if (g_reloadWanted.exchange(false) && slotFileExists())
     {
+        // The last save was made inside the jam (StuckReload::saveInJam): the save before it, at once.
+        if (g_reloadEarlier)
+        {
+            g_reloadEarlier = false;
+            if (restoreBackup())
+            {
+                LOG("AgentSave: stuck with the last save made inside the jam: the save before it loaded");
+                load(now, "stuck in one place, the last save made inside the jam: the save before it");
+                return;
+            }
+        }
         // A save that loads into a place the hero cannot leave (the stuck solver, 2026-11-11: A3's GAME12, saved on
         // horseback, each load still at 3320,2679, load, still, death, load for 2 h): stuck twice on the same tile
         // after loads of it, it is set aside and a new game begun, like 10 deaths from it.
@@ -1078,4 +1105,59 @@ bool AgentSave::nearDeathSpot(int x, int y, bool stuckToo)
 void AgentSave::reloadStuck()
 {
     g_reloadWanted = true;
+}
+
+StuckReload::Verdict AgentSave::reloadStuck(uint32_t stuckMs, bool legitWait)
+{
+    const DWORD now = GetTickCount();
+    cObjectManager* om = cObjectManager::instance();
+    const cCreature* hero = om ? om->hero() : nullptr;
+    if (!hero)
+    {
+        return StuckReload::Verdict::Wait;
+    }
+    const int32_t tx = static_cast<int32_t>(hero->x / 53.66563), ty = static_cast<int32_t>(hero->y / 53.66563);
+    StuckReload::Facts facts{};
+    facts.stuckMs = stuckMs;
+    facts.sinceSaveMs = g_haveSaved ? now - g_lastSaveAt : StuckReload::kNever;
+    facts.legitWait = legitWait;
+    for (const ReloadSpot& spot : g_reloadSpots)
+    {
+        facts.reloadsHere += std::abs(spot.x - tx) <= 20 && std::abs(spot.y - ty) <= 20 ? 1u : 0u;
+    }
+    size_t largest = 0, total = 0;
+    measureFreeSpace(largest, total);
+    facts.starved = MemGuard::tooTightToLoad(largest >> 20, total >> 20);
+    const StuckReload::Verdict verdict = StuckReload::decide(facts);
+    switch (verdict)
+    {
+    case StuckReload::Verdict::Wait:
+    case StuckReload::Verdict::Hold:
+        break;
+    case StuckReload::Verdict::Reload:
+    case StuckReload::Verdict::ReloadEarlier:
+        g_reloadEarlier = verdict == StuckReload::Verdict::ReloadEarlier;
+        if (g_reloadSpots.size() >= 64)
+        {
+            g_reloadSpots.erase(g_reloadSpots.begin());
+        }
+        g_reloadSpots.push_back({tx, ty});
+        g_reloadWanted = true;
+        break;
+    case StuckReload::Verdict::CloseToRestart:
+        // As load() does when the space is tight: the map written first, the copy closes, the launcher starts it
+        // again and it loads the save with the space whole.
+        MapMemory::save(now, 0);
+        LOG("AgentSave: stuck {} s with {} MB free in one piece ({} MB in all): no load in place, the game closes to be "
+            "started again",
+            stuckMs / 1000, largest >> 20, total >> 20);
+        ExitProcess(0);
+    }
+    if (verdict != StuckReload::Verdict::Wait)
+    {
+        LOG("AgentSave: stuck {} s at tile {},{} ({} s since the last save, {} loads near here): {}", stuckMs / 1000, tx,
+            ty, facts.sinceSaveMs == StuckReload::kNever ? 0u : facts.sinceSaveMs / 1000, facts.reloadsHere,
+            StuckReload::name(verdict));
+    }
+    return verdict;
 }

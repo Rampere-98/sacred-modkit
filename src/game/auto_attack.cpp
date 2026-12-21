@@ -10,6 +10,7 @@
 #include "game/order_park.h"
 #include "game/quest_order_rules.h"
 #include "game/skip_line.h"
+#include "game/stuck_reload.h"
 #include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
@@ -12137,7 +12138,7 @@ static void watchStuck(DWORD now, const cCreature* self)
     // Escalated (the stuck solver, 2026-11-11, A3 35 min and A2 10 min still on open ground after taking a horse): at
     // 20 s still on horseback off it (the solver, 2026-11-12: a 2-tile lane at 3189,2812 held A1, A3 and A6 mounted
     // 90 s each time; a player gets off at once), at 5 min the last save loaded.
-    static DWORD s_offFor = 0, s_reloadFor = 0;
+    static DWORD s_offFor = 0;
     // The stuck solver, 2026-11-13 (67 of these in an hour, A8 from 1 to 24 an hour): 20 s in the saddle, not 20 s
     // still of which the last second mounted (the wait for a companion, a shop, a pick up, then up); only on a walk
     // that goes nowhere, not looking around a quest's goal within 2-3 tiles (that is no jam); and 5 min on foot after
@@ -12152,11 +12153,19 @@ static void watchStuck(DWORD now, const cCreature* self)
         g_onFootUntil = now + 300000;
         LOG("AgentStuck: 20 s in one place on horseback (layer {}): off the horse", reinterpret_cast<const uint8_t*>(self)[0x24]);
     }
-    if (now - s_since >= 300000 && s_reloadFor != s_since)
+    // The 5-min reload is StuckReload's (A4/A5 2026-12-17/18: 18 loads, 15 of them one jam at 2884,1462). Asked every
+    // minute while it waits or holds; it loads once, and then the jam's clock starts again (s_since).
+    static DWORD s_reloadAskedAt = 0;
+    if (now - s_since >= 300000 && now - s_reloadAskedAt >= 60000)
     {
-        s_reloadFor = s_since;
-        LOG("AgentStuck: 5 min in one place (layer {}): the last save loaded", reinterpret_cast<const uint8_t*>(self)[0x24]);
-        AgentSave::reloadStuck();
+        s_reloadAskedAt = now;
+        const bool talking = *(reinterpret_cast<const uint8_t*>(self) + 0xFC) == 0xA;   // as the hold at the top of the tick
+        const StuckReload::Verdict verdict =
+            AgentSave::reloadStuck(static_cast<uint32_t>(now - s_since), talking || AutoAttack::foughtWithin(60000));
+        if (verdict == StuckReload::Verdict::Reload || verdict == StuckReload::Verdict::ReloadEarlier)
+        {
+            LOG("AgentStuck: 5 min in one place (layer {}): the last save loaded", reinterpret_cast<const uint8_t*>(self)[0x24]);
+        }
     }
     if (now - s_since < 150000)
     {
