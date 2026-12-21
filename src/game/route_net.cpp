@@ -90,6 +90,14 @@ namespace
 
     // The copy's own net (a SacredBild-red.txt in its folder, for testing a patched net on one copy) wins over the one the
     // copies share in the folder above. `own` tells which was chosen, for the log.
+    std::wstring sharedNetPath()
+    {
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring p = exe;
+        p = p.substr(0, p.find_last_of(L"\\/"));
+        return p.substr(0, p.find_last_of(L"\\/") + 1) + L"SacredBild-red.txt";
+    }
     std::wstring netPath(bool* own = nullptr)
     {
         wchar_t exe[MAX_PATH] = {};
@@ -102,7 +110,7 @@ namespace
         {
             *own = has;
         }
-        return has ? mine : p.substr(0, p.find_last_of(L"\\/") + 1) + L"SacredBild-red.txt";
+        return has ? mine : sharedNetPath();
     }
 
     int cheb(int ax, int ay, int bx, int by)
@@ -110,19 +118,17 @@ namespace
         return std::max(std::abs(ax - bx), std::abs(ay - by));
     }
 
-    // Under g_lock.
-    void load()
+    // Reads one net file into the globals (under g_lock): false when it cannot be opened or holds no node or no way.
+    bool readNet(const std::wstring& path, const char* which)
     {
-        g_loaded = true;
         const DWORD t0 = GetTickCount();
-        bool own = false;
-        FILE* f = _wfopen(netPath(&own).c_str(), L"rb");
+        FILE* f = _wfopen(path.c_str(), L"rb");
         if (!f)
         {
-            LOG("RouteNet: no net beside the copies (SacredBild-red.txt): far walks the old ways");
-            return;
+            LOG("RouteNet: the {} net (SacredBild-red.txt) cannot be opened", which);
+            return false;
         }
-        LOG("RouteNet: reading {} net (SacredBild-red.txt)", own ? "this copy's own" : "the shared");
+        LOG("RouteNet: reading the {} net (SacredBild-red.txt)", which);
         std::string line;
         char buf[4096];
         size_t ways = 0;
@@ -210,6 +216,11 @@ namespace
             }
         }
         std::fclose(f);
+        if (g_nodes.empty() || ways == 0)
+        {
+            LOG("RouteNet: the {} net holds {} nodes and {} ways: not valid", which, g_nodes.size(), ways);
+            return false;
+        }
         g_ways.resize(g_nodes.size());
         g_geom.clear();
         for (const Door& d : g_doors)
@@ -229,6 +240,39 @@ namespace
         }
         LOG("RouteNet: net of {} nodes, {} ways and {} doors read in {} ms", g_nodes.size(), ways, g_doors.size(),
             GetTickCount() - t0);
+        return true;
+    }
+
+    // Under g_lock. The copy's own net if it reads valid, else the shared one (review 21-12, R-A: an own file that fails
+    // to validate used to leave the copy with no net at all).
+    void load()
+    {
+        g_loaded = true;
+        bool own = false;
+        const std::wstring path = netPath(&own);
+        if (readNet(path, own ? "copy's own" : "shared"))
+        {
+            return;
+        }
+        if (own)
+        {
+            LOG("RouteNet: the copy's own net is not valid: the shared one instead");
+            g_nodes.clear();
+            g_ways.clear();
+            g_points.clear();
+            g_doors.clear();
+            g_geom.clear();
+            if (readNet(sharedNetPath(), "shared"))
+            {
+                return;
+            }
+        }
+        g_nodes.clear();
+        g_ways.clear();
+        g_points.clear();
+        g_doors.clear();
+        g_geom.clear();
+        LOG("RouteNet: no net beside the copies (SacredBild-red.txt): far walks the old ways");
     }
 
     // The walk's length in tenths of a tile along route tiles.
