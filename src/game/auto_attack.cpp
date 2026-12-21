@@ -5,6 +5,7 @@
 #include "game/combat_learn.h"
 #include "game/dead_goal.h"
 #include "game/loop_guard.h"
+#include "game/order_park.h"
 #include "game/quest_order_rules.h"
 #include "game/zone_rules.h"
 #include "game/gear.h"
@@ -4092,6 +4093,7 @@ namespace
         int level = 0, done = 0, failed = 0;
         int untilDone = 0;      // the cap's: back once this many quests are done (or its 2 h are over), 0 none
         int dead = 0;           // times its goal came to nothing (deadGoal), until a step of it is done
+        int fruitless = 0;      // skips in a row with no step of this quest done (OrderPark: 30 min, 2 h, 6 h, 24 h)
     };
     std::unordered_map<int32_t, OrderSkip> g_orderSkips;
     // Times in a row the goal followed was given up by the travel (no way for now, left a few minutes) with no step
@@ -4138,27 +4140,28 @@ namespace
         {
             return;
         }
-        char line[96];
+        char line[128];
         while (std::fgets(line, sizeof(line), f))
         {
-            int number = 0, count = 0, level = 0, done = 0, failed = 0, untilDone = 0, dead = 0;
+            // The 9th column (fruitless) is new: the older files with 6 to 8 columns still read, it stays 0.
+            int number = 0, count = 0, level = 0, done = 0, failed = 0, untilDone = 0, dead = 0, fruitless = 0;
             unsigned long left = 0;
-            if (std::sscanf(line, "%d %d %d %d %d %lu %d %d", &number, &count, &level, &done, &failed, &left, &untilDone,
-                            &dead) < 6)
+            if (std::sscanf(line, "%d %d %d %d %d %lu %d %d %d", &number, &count, &level, &done, &failed, &left,
+                            &untilDone, &dead, &fruitless) < 6)
             {
                 continue;
             }
-            if (number > 0 && (count > 0 || dead > 0))
+            if (number > 0 && (count > 0 || dead > 0 || fruitless > 0))
             {
                 OrderSkip& k = g_orderSkips[number];
                 k.count = count;
                 k.dead = dead;
+                k.fruitless = std::clamp(fruitless, 0, OrderPark::kMaxFruitless);
                 k.level = level;
                 k.done = done;
                 k.failed = failed;
                 k.untilDone = untilDone;
-                const DWORD until = now + static_cast<DWORD>(left);
-                k.until = left ? (until ? until : 1) : 0;
+                k.until = OrderPark::untilFromLeft(static_cast<uint32_t>(left), static_cast<uint32_t>(now));
             }
         }
         std::fclose(f);
@@ -4171,10 +4174,10 @@ namespace
         {
             for (const auto& [number, k] : g_orderSkips)
             {
-                const unsigned long left =
-                    k.until && static_cast<int>(now - k.until) < 0 ? static_cast<unsigned long>(k.until - now) : 0;
-                std::fprintf(f, "%d %d %d %d %d %lu %d %d\n", number, k.count, k.level, k.done, k.failed, left, k.untilDone,
-                             k.dead);
+                const unsigned long left = OrderPark::leftMs(
+                    OrderPark::State{static_cast<uint32_t>(k.until), k.fruitless}, static_cast<uint32_t>(now));
+                std::fprintf(f, "%d %d %d %d %d %lu %d %d %d\n", number, k.count, k.level, k.done, k.failed, left,
+                             k.untilDone, k.dead, k.fruitless);
             }
             std::fclose(f);
         }
@@ -4280,19 +4283,28 @@ namespace
         g_skipsDirty = true;
         OrderSkip& k = g_orderSkips[number];
         ++k.count;
-        k.until = now + 1800000;
+        // Each skip with no step of this quest parks it longer (OrderPark, order_park.h: 30 min, 2 h, 6 h, 24 h); a
+        // park already longer (deadGoal's hours, the cap's 2 h) is kept, never shortened.
+        const DWORD parkedUntil = k.until;
+        OrderPark::State park{static_cast<uint32_t>(k.until), k.fruitless};
+        OrderPark::onSkip(park, static_cast<uint32_t>(now));
+        k.fruitless = park.fruitless;
+        const bool longer = parkedUntil != 0 && static_cast<int>(now - parkedUntil) < 0 &&
+                            static_cast<int32_t>(static_cast<uint32_t>(parkedUntil) - park.until) > 0;
+        k.until = longer ? parkedUntil : static_cast<DWORD>(park.until);
         k.level = HeroProfile::current().level;
         k.done = g_questsDone;
         k.failed = g_questsFailed;
+        const uint32_t parkMin = static_cast<uint32_t>(OrderPark::parkMs(k.fruitless) / OrderPark::kMinMs);
         if (k.count >= 2)
         {
-            LOG("AutoAttack: quest order: {} skipped: {} (twice in a row: at the end of the list until the level or the "
-                "journal changes)",
-                number, why);
+            LOG("AutoAttack: quest order: {} skipped: {} (twice in a row: at the end of the list; no step of it in {} "
+                "skips, parked {} min, then back)",
+                number, why, k.fruitless, parkMin);
         }
         else
         {
-            LOG("AutoAttack: quest order: {} skipped: {} (tried again in 30 min)", number, why);
+            LOG("AutoAttack: quest order: {} skipped: {} (tried again in {} min)", number, why, parkMin);
         }
     }
     // A quest's goal that came to nothing again (docs/Estudio-atascos.md row 1: «6 min at/around the goal» 135 times
