@@ -10,6 +10,7 @@
 #include "game/closer_fallback.h"
 #include "game/loop_guard.h"
 #include "game/main_obsolete.h"
+#include "game/fixed_rematch.h"
 #include "game/look_cut.h"
 #include "game/look_wait.h"
 #include "game/loot_rules.h"
@@ -875,6 +876,25 @@ namespace
             int32_t fx = 0, fy = 0;
             if (!fixedPosition(id, fx, fy) || std::abs(fx - g_fixedX) > 3 * 53.66563f || std::abs(fy - g_fixedY) > 3 * 53.66563f)
             {
+                // The table shifted: the thing is looked for again by its place (a shifted herb or well is still
+                // there, now under another id); none usable within 3 tiles: left, as before (review 21-12, §37).
+                std::vector<FixedRematch::Record> table;
+                for (size_t i = 0, n = fixedCount(); i < n; ++i)
+                {
+                    const uint32_t rid = kFixedId | static_cast<uint32_t>(i);
+                    const uint8_t* rec = fixedRecord(rid);
+                    int32_t rx = 0, ry = 0;
+                    if (rec && fixedPosition(rid, rx, ry))
+                    {
+                        table.push_back({rid, *reinterpret_cast<const uint32_t*>(rec + kFixedKind) == kFixedUsable, rx, ry});
+                    }
+                }
+                if (const uint32_t again = FixedRematch::rematch(table, g_fixedX, g_fixedY))
+                {
+                    LOG("AutoAttack: fixed thing {:x} is now {:x}: followed by its place", id, again);
+                    g_target = again;   // the clocks go on with the new id (the place is the same)
+                    return false;
+                }
                 LOG("AutoAttack: fixed thing {:x} is another one now (its table shifted), left", id);
                 g_lootStale = true;
                 return true;
