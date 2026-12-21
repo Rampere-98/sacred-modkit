@@ -837,14 +837,14 @@ bool RouteNet::nearDoorLanding(int x, int y, int r)
     return InteriorGeom::nearLanding(g_geom, x, y, r);
 }
 
-void RouteNet::landingsToAvoid(int goalX, int goalY, std::vector<std::pair<int, int>>& out)
+void RouteNet::landingsToAvoid(int goalX, int goalY, int x0, int y0, int x1, int y1, std::vector<std::pair<int, int>>& out)
 {
     const std::lock_guard lock(g_lock);
     if (!g_loaded)
     {
         load();
     }
-    out = InteriorGeom::landingsToAvoid(g_geom, goalX, goalY);
+    out = InteriorGeom::landingsToAvoid(g_geom, goalX, goalY, x0, y0, x1, y1);
 }
 
 int RouteNet::nodeGap(int layer, int tx, int ty)

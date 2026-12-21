@@ -58,7 +58,8 @@ namespace RouteNet
     bool nearDoorLanding(int x, int y, int r);
     // The outside landings (tiles) of the doors a walk to (goalX, goalY) must not step on: those of a house that is
     // not the goal's (InteriorGeom::landingsToAvoid). Any thread: it reads the net under its lock only.
-    void landingsToAvoid(int goalX, int goalY, std::vector<std::pair<int, int>>& out);
+    // Only those inside the box x0..x1 x y0..y1.
+    void landingsToAvoid(int goalX, int goalY, int x0, int y0, int x1, int y1, std::vector<std::pair<int, int>>& out);
     // Tiles (the larger axis) from tile (tx, ty) to the nearest node of the net on `layer`; -1 when the net holds no node on that
     // layer (or none is loaded). For telling a goal with no node within reach (NoNodeGoal) from one the net covers.
     int nodeGap(int layer, int tx, int ty);

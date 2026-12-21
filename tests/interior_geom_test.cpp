@@ -121,6 +121,9 @@ int main()
         Door noLand = door(0, 0, 10, 10, 50, 50, 5, 5);
         noLand.landings = false;
         CHECK(landingsToAvoid({noLand}, 300, 300).empty());         // net indices invalid: nothing to avoid
+        CHECK(landingsToAvoid(ds, 327, 2406, 1000, 3000, 1300, 3200).size() == 1);   // its landing inside the route's box
+        CHECK(landingsToAvoid(ds, 327, 2406, 0, 0, 1000, 1000).empty());             // outside the box: not asked for
+        CHECK(landingsToAvoid(ds, 327, 2406, 1169, 3000, 1300, 3200).empty());       // the box edge is inclusive: 1168 out
     }
 
     if (g_failed)

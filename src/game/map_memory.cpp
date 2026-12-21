@@ -2358,7 +2358,7 @@ bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int to
         // lies within 2 of its landing: 1166,3120 for 1168,3120). Kept open within 1 of either end, so the walk can
         // start and end beside one.
         std::vector<std::pair<int, int>> avoid;
-        RouteNet::landingsToAvoid(toX, toY, avoid);
+        RouteNet::landingsToAvoid(toX, toY, x0 - 2, y0 - 2, x0 + w + 1, y0 + h + 1, avoid);
         for (const auto& [lx, ly] : avoid)
         {
             for (int oy = -2; oy <= 2; ++oy)

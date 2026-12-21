@@ -3,6 +3,7 @@
 // an interior, whether the hero is inside the house whose door a goal stands at. No globals, no lock, no file: the
 // doors come in as a vector, so it is unit-tested outside the game (tests/interior_geom_test.cpp, CI "unit-tests").
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -97,12 +98,16 @@ namespace InteriorGeom
     // in, «shut in, the quest outside», out, again, 59 times in 22 min (A5 18-12, docs/Atascos-2026-12-16.md §8.1).
     // The caller turns each landing into the door's step tile (RouteNet::doorStep) and marks that one tile blocked in
     // the route's box, keeping any tile within 1 of the hero or of the walk's start so it can leave.
-    inline std::vector<std::pair<int, int>> landingsToAvoid(const std::vector<Door>& doors, int goalX, int goalY)
+    // Only landings inside the box boxX0..boxX1 x boxY0..boxY1 (the route's, widened by the caller): the world has
+    // hundreds of doors and a route sees a few.
+    inline std::vector<std::pair<int, int>> landingsToAvoid(const std::vector<Door>& doors, int goalX, int goalY,
+                                                            int boxX0 = INT_MIN, int boxY0 = INT_MIN,
+                                                            int boxX1 = INT_MAX, int boxY1 = INT_MAX)
     {
         std::vector<std::pair<int, int>> out;
         for (const Door& d : doors)
         {
-            if (!d.box || !d.landings || inBox(d, goalX, goalY) || cheb(d.toX, d.toY, goalX, goalY) <= 6 ||
+            if (d.fromX < boxX0 || d.fromX > boxX1 || d.fromY < boxY0 || d.fromY > boxY1 || !d.box || !d.landings || inBox(d, goalX, goalY) || cheb(d.toX, d.toY, goalX, goalY) <= 6 ||
                 cheb(d.fromX, d.fromY, goalX, goalY) <= 3)
             {
                 continue;
