@@ -419,6 +419,27 @@ namespace
         MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
     }
 
+    // The game is closed by the dll on its own only where saving and loading are automatic (Act, SaveLoad: the training
+    // copies). In a copy where they are not (the owner's, with the assistant) closing it is the player's, never ours
+    // (the coordinator, 2026-12-21, review K3). Told once in 10 min, whatever the place.
+    bool mayCloseByItself(const char* why)
+    {
+        if (Act::automatic(Act::Kind::SaveLoad))
+        {
+            return true;
+        }
+        static DWORD s_toldAt = 0;
+        const DWORD now = GetTickCount();
+        if (!s_toldAt || now - s_toldAt > 600000)
+        {
+            s_toldAt = now ? now : 1;
+            LOG("AgentSave: {}: the game would close here, but saving and loading are not automatic in this copy: it stays "
+                "open",
+                why);
+        }
+        return false;
+    }
+
     // freshProcess: the load at the copy's start, where closing frees nothing (the reviewer, 2026-12-21: a loop of
     // restarts if a new process were tight already).
     void load(DWORD now, const char* why, bool freshProcess = false)
@@ -433,6 +454,11 @@ namespace
             MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
             if (!freshProcess && MemGuard::tooTightToLoad(largest >> 20, total >> 20))
             {
+                if (!mayCloseByItself(why))
+                {
+                    // Neither closing nor a load in place that would crash: nothing is done, the player's to settle.
+                    return;
+                }
                 // The map written first, in this thread (its own 15-min save would be lost with the process).
                 MapMemory::save(now, 0);
                 if (g_saveWanted)
@@ -884,8 +910,13 @@ void AgentSave::onFrame()
             }
             LOG("AgentSave: stuck at tile {},{} after {} loads of the same save: it cannot be played on", tx, ty,
                 s_stuckTimes - 1);
-            setAside();
-            ExitProcess(0);
+            if (mayCloseByItself("stuck across loads: the save cannot be played on"))
+            {
+                setAside();
+                ExitProcess(0);
+            }
+            s_stuckTimes = 0;
+            return;
         }
         // Counted as a death (the player, 2026-11-11: «que atasco cuente como muerte»): the place shunned a while
         // (AutoAttack notes the spot on the count going up) and 10 of them set the save aside. CombatLearn is not
@@ -896,7 +927,7 @@ void AgentSave::onFrame()
         g_stuckSpots.push_back({tx, ty, std::time(nullptr)});
         LOG("AgentSave: stuck 5 min: counted as death {} since the last save (tile {},{} shunned 30 min)", g_deathsSinceSave,
             tx, ty);
-        if (g_deathsSinceSave >= 10)
+        if (g_deathsSinceSave >= 10 && mayCloseByItself("10 deaths since the last save"))
         {
             setAside();
             ExitProcess(0);
@@ -940,7 +971,7 @@ void AgentSave::onFrame()
                 load(now, "the hero died three times from one save: the one before it");
                 return;
             }
-            if (g_deathsSinceSave >= 10)
+            if (g_deathsSinceSave >= 10 && mayCloseByItself("10 deaths since the last save"))
             {
                 setAside();
                 ExitProcess(0);
@@ -952,6 +983,10 @@ void AgentSave::onFrame()
         {
             // No save yet: from the start again (the player: «o desde 0 si no tiene partida»). The game quits
             // without saving (its exit saves nothing, block S) and the launcher starts it anew, AutoStart a new game.
+            if (!mayCloseByItself("the hero died with no save yet"))
+            {
+                return;
+            }
             LOG("AgentSave: the hero died with no save yet: the game quits, a new one from the start");
             ExitProcess(0);
         }
@@ -1240,6 +1275,10 @@ void AgentSave::restartClean(const char* why)
     {
         return;
     }
+    if (!mayCloseByItself(why))
+    {
+        return;
+    }
     const DWORD now = GetTickCount();
     if (memCloseRecent())
     {
@@ -1319,7 +1358,19 @@ StuckReload::Verdict AgentSave::reloadStuck(uint32_t stuckMs, bool legitWait)
         break;
     case StuckReload::Verdict::CloseToRestart:
         // As load() does when the space is tight: the map written first, the copy closes, the launcher starts it
-        // again and it loads the save with the space whole.
+        // again and it loads the save with the space whole. Only where the dll may close the game (review K3): else
+        // nothing is done and the caller is told to wait (it asks again in a minute).
+        if (!mayCloseByItself("stuck with no room to load in place"))
+        {
+            return StuckReload::Verdict::Wait;
+        }
+        // The place counts for the next process, and the save made inside the jam is put aside for the one before it.
+        g_stuckSpots.push_back({tx, ty, std::time(nullptr)});
+        writeDeaths();
+        if (StuckReload::saveInJam(facts))
+        {
+            restoreBackup();
+        }
         MapMemory::save(now, 0);
         LOG("AgentSave: stuck {} s with {} MB free in one piece ({} MB in all): no load in place, the game closes to be "
             "started again",
