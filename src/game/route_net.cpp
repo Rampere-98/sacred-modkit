@@ -837,6 +837,29 @@ bool RouteNet::nearDoorLanding(int x, int y, int r)
     return InteriorGeom::nearLanding(g_geom, x, y, r);
 }
 
+int RouteNet::nodeGap(int layer, int tx, int ty)
+{
+    const std::lock_guard lock(g_lock);
+    if (!g_loaded)
+    {
+        load();
+    }
+    int best = -1;
+    for (const Node& n : g_nodes)
+    {
+        if (n.layer != layer)
+        {
+            continue;
+        }
+        const int d = cheb(n.x, n.y, tx, ty);
+        if (best < 0 || d < best)
+        {
+            best = d;
+        }
+    }
+    return best;
+}
+
 void RouteNet::doorStep(int layer, int landX, int landY, int heroX, int heroY, int& stepX, int& stepY)
 {
     // A cave's way in or out is the script's zone a few tiles off its landing (Manolito, block BE); a house's or

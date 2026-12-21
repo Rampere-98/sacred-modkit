@@ -5,6 +5,7 @@
 #include "game/combat_learn.h"
 #include "game/dead_goal.h"
 #include "game/loop_guard.h"
+#include "game/no_node_goal.h"
 #include "game/order_park.h"
 #include "game/quest_order_rules.h"
 #include "game/zone_rules.h"
@@ -4106,6 +4107,54 @@ namespace
         g_travelBlocked[key] = until;
         g_blockWhy[key] = why;
     }
+    // The goals parked for having no route-net node near them nor ground on the agent's map (NoNodeGoal, no_node_goal.h:
+    // the givers of 10252, 15079 and 15082 across the water, 23-26 tries each), by the same tile key as g_travelBlocked.
+    struct NoNodePark
+    {
+        NoNodeGoal::State st;
+        int layer = 0, tx = 0, ty = 0;   // the tile, for the map's check when it is lifted
+    };
+    std::unordered_map<uint64_t, NoNodePark> g_noNodePark;
+    // Once a minute: the parks whose time is over, or whose reason went (the hero joined a portal it had not, its map
+    // gained ground near the goal), are let go. Only the tile's own park is erased from g_travelBlocked: a block put
+    // there since (a «no way found» after the time was over) stays.
+    void noNodeLiftPass(DWORD now)
+    {
+        static DWORD s_passAt = 0;
+        if (g_noNodePark.empty() || now - s_passAt < 60000)
+        {
+            return;
+        }
+        s_passAt = now ? now : 1;
+        const uint32_t portals = Portals::joined();
+        for (auto& [key, park] : g_noNodePark)
+        {
+            if (!park.st.parked)
+            {
+                continue;
+            }
+            NoNodeGoal::Evidence ev;
+            ev.portals = portals;
+            const bool timeOver = static_cast<int32_t>(static_cast<uint32_t>(now) - park.st.until) >= 0;
+            int ox = 0, oy = 0;
+            ev.mapKnownNear =
+                !timeOver && MapMemory::nearestWalkable(park.layer, park.tx, park.ty, NoNodeGoal::kReach, ox, oy);
+            if (!NoNodeGoal::lifted(park.st, ev, static_cast<uint32_t>(now)))
+            {
+                continue;
+            }
+            const char* why = timeOver                                  ? "its time is over"
+                              : (portals & ~park.st.portalsAtPark) != 0 ? "a portal the hero had not is joined"
+                                                                        : "the agent's map gained ground near it";
+            NoNodeGoal::release(park.st);
+            if (const auto held = g_travelBlocked.find(key);
+                held != g_travelBlocked.end() && static_cast<uint32_t>(held->second) == park.st.until)
+            {
+                g_travelBlocked.erase(held);
+            }
+            LOG("AutoAttack: goal at tile {},{} unparked ({} times parked so far): {}", park.tx, park.ty, park.st.parks, why);
+        }
+    }
     // Times in a row the goal followed was given up by the travel (no way for now, left a few minutes) with no step
     // done nor nearer: at 3 it is skipped (A3 2026-11-17 08:50-08:56: 501, 203 and 402 each «no progress for 25 s on
     // this spot: the goal left 3 min» in turn; A5 202, 38 tiles off, «stuck again: left 10 min», then 701, and back).
@@ -4951,6 +5000,7 @@ namespace
         {
             writeSkips(now);    // the last pass's skips (and orderFollowTick's after it)
         }
+        noNodeLiftPass(now);    // the goals parked for having no node near them, let go when their reason went
         g_questBook.clear();
         const auto begin = *reinterpret_cast<const uint8_t* const*>(0xAAD3A4);
         const auto end = *reinterpret_cast<const uint8_t* const*>(0xAAD3A8);
@@ -7779,6 +7829,36 @@ namespace
                 LOG("AutoAttack: no way found to tile {},{} ({:.0f} tiles, time {}): left {} min", static_cast<int>(x / kTileSize),
                     static_cast<int>(y / kTileSize), d / kTileSize, times, kNoWayMs[times - 1] / 60000);
                 blockTile(key, now + kNoWayMs[times - 1], std::format("no way found (time {})", times).c_str());
+                // A goal on land the net does not cover and the agent's map does not reach, given up twice: parked 6 h,
+                // 12 h, then 24 h (NoNodeGoal), the surface only. Let go sooner by noNodeLiftPass.
+                if (const int layer = *(reinterpret_cast<const uint8_t*>(self) + 0x24); layer == 0)
+                {
+                    const int gtx = static_cast<int>(x / kTileSize), gty = static_cast<int>(y / kTileSize);
+                    NoNodeGoal::Evidence ev;
+                    ev.nodeGap = RouteNet::nodeGap(layer, gtx, gty);
+                    ev.netRead = ev.nodeGap >= 0;
+                    ev.locks = times;
+                    ev.portals = Portals::joined();
+                    if (ev.netRead && ev.nodeGap > NoNodeGoal::kReach && times >= NoNodeGoal::kMinLocks)
+                    {
+                        int ox = 0, oy = 0;   // the map is searched only here: it is the dearest of the evidence
+                        ev.mapKnownNear = MapMemory::nearestWalkable(layer, gtx, gty, NoNodeGoal::kReach, ox, oy);
+                    }
+                    NoNodePark& park = g_noNodePark[key];
+                    const NoNodeGoal::Verdict verdict = NoNodeGoal::decide(ev, park.st);
+                    if (verdict.park)
+                    {
+                        park.layer = layer;
+                        park.tx = gtx;
+                        park.ty = gty;
+                        NoNodeGoal::apply(park.st, verdict, static_cast<uint32_t>(now), ev.portals);
+                        blockTile(key, static_cast<DWORD>(park.st.until), "no node near it (parked)");
+                        LOG("AutoAttack: goal at tile {},{} parked {} min: no net node within {} tiles (nearest {}), no map "
+                            "ground near, no way found {} times (portals {:x}): let go if a portal is joined or the map "
+                            "grows",
+                            gtx, gty, verdict.minutes, NoNodeGoal::kReach, ev.nodeGap, times, ev.portals);
+                    }
+                }
                 t = Travel{};
                 return false;
             }
