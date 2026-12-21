@@ -25,6 +25,11 @@ namespace MapMemory
     // `maxMs`: given up (none found) so long after the call, the wait for the map and the box's making counted.
     bool routeWithin(int layer, int fromX, int fromY, int toX, int toY, int margin, std::vector<std::pair<int, int>>& out,
                      uint32_t maxMs = 0xFFFFFFFFu);
+    // routeWithin's search. avoidDoors: on the surface, not over the door of a house that is not the goal's (the step
+    // tiles of RouteNet::landingsToAvoid are closed); `avoided` is set when one was, so a failed search is worth
+    // repeating without. Not for other callers: routeWithin tries with, then without.
+    bool routeWithinImpl(int layer, int fromX, int fromY, int toX, int toY, int margin,
+                         std::vector<std::pair<int, int>>& out, uint32_t maxMs, bool avoidDoors, bool* avoided);
     // routeWide on a low thread (A2, 2026-11-16: one on the frame's thread froze the game 39.6 s): true with the route
     // once one worked out for this goal (within 4 tiles) from near this start (12 tiles) is under a minute old; false
     // meanwhile, a search started if none runs.

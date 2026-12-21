@@ -56,6 +56,9 @@ namespace RouteNet
     // zone) is there, and a roaming step or a walk out of a tight spot onto it takes the hero through (A5, 2026-11-18
     // 06:32: in cave 5.2, «hemmed in» and a routed walk to 5372,339, 4 tiles from the way-out landing 5368,338).
     bool nearDoorLanding(int x, int y, int r);
+    // The outside landings (tiles) of the doors a walk to (goalX, goalY) must not step on: those of a house that is
+    // not the goal's (InteriorGeom::landingsToAvoid). Any thread: it reads the net under its lock only.
+    void landingsToAvoid(int goalX, int goalY, std::vector<std::pair<int, int>>& out);
     // Tiles (the larger axis) from tile (tx, ty) to the nearest node of the net on `layer`; -1 when the net holds no node on that
     // layer (or none is loaded). For telling a goal with no node within reach (NoNodeGoal) from one the net covers.
     int nodeGap(int layer, int tx, int ty);

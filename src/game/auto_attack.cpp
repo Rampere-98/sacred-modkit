@@ -9988,6 +9988,34 @@ namespace
                         static DWORD s_wayChosenAt = 0;
                         size_t gameWays = 0;
                         const std::vector<std::pair<int, int>> wayList = waysOutAround(layer, htx, hty, &gameWays);
+                        // A way out on reachable ground (the game's own are taken as reachable: a teleport pad).
+                        const auto reachOf = [&wayList, gameWays](size_t wi) {
+                            bool reachable = wi < gameWays;
+                            for (int dy = -1; dy <= 1 && !reachable; ++dy)
+                            {
+                                for (int dx = -1; dx <= 1 && !reachable; ++dx)
+                                {
+                                    reachable = Whereabouts::reachable(wayList[wi].first + dx, wayList[wi].second + dy) == 1;
+                                }
+                            }
+                            return reachable;
+                        };
+                        // All the ways out barred: the oldest is let through after a minute instead of 30 min shut in
+                        // (A5, 2026-12-18, the bounce through Tyr_MH_1's doors). Only the ways that can be taken count:
+                        // one off reachable ground is skipped below and would keep the hero waiting.
+                        std::vector<uint64_t> wayCells;
+                        std::vector<size_t> wayIndex;
+                        for (size_t wj = 0; wj < wayList.size(); ++wj)
+                        {
+                            if (reachOf(wj))
+                            {
+                                wayCells.push_back((static_cast<uint64_t>(static_cast<uint32_t>(wayList[wj].first / 3)) << 32) |
+                                                   static_cast<uint32_t>(wayList[wj].second / 3));
+                                wayIndex.push_back(wj);
+                            }
+                        }
+                        const int freedCell = LoopGuard::freeWhenAllBarred(s_wayUses, wayCells, now);
+                        const size_t freedWay = freedCell >= 0 ? wayIndex[static_cast<size_t>(freedCell)] : wayList.size();
                         for (size_t wi = 0; wi < wayList.size(); ++wi)
                         {
                             const int ex = wayList[wi].first, ey = wayList[wi].second;
@@ -10002,7 +10030,7 @@ namespace
                             // Counted by cells of 3 tiles: a way out's tile read one off is the same way.
                             const uint64_t wcell =
                                 (static_cast<uint64_t>(static_cast<uint32_t>(ex / 3)) << 32) | static_cast<uint32_t>(ey / 3);
-                            if (LoopGuard::wayOutBarred(s_wayUses, wcell, now))
+                            if (wi != freedWay && LoopGuard::wayOutBarred(s_wayUses, wcell, now))
                             {
                                 static uint64_t s_toldBounce = 0;
                                 if (wk != s_toldBounce)
@@ -10018,15 +10046,7 @@ namespace
                             // The game's own ways out (a teleport pad: the stuck guard walks to them without this test)
                             // are taken as reachable; the stuck solver, 2026-11-14: A3 in the cave 2.3 never logged «trying
                             // the way out» in 2 h and sat at the nearest tile to the quest, 40 tiles from the pad.
-                            bool reach = wi < gameWays;
-                            for (int dy = -1; dy <= 1 && !reach; ++dy)
-                            {
-                                for (int dx = -1; dx <= 1 && !reach; ++dx)
-                                {
-                                    reach = Whereabouts::reachable(ex + dx, ey + dy) == 1;
-                                }
-                            }
-                            if (!reach)
+                            if (!reachOf(wi))
                             {
                                 static uint64_t s_toldSkip = 0;
                                 if (wk != s_toldSkip)

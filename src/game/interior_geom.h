@@ -90,6 +90,32 @@ namespace InteriorGeom
         return false;
     }
 
+    // The outside landings whose doors a walk must not step on: every door with a box that does NOT hold the goal
+    // (neither inside the box nor within 6 tiles of its inside landing) and whose outside landing is not within 3
+    // tiles of the goal (a goal at the house's front is walked up to). A far goal's walk by the agent's own map ended
+    // at the net's edge node `fuera:Tyr_MH_1` 2 tiles from the house's door, and the straight line west crossed it:
+    // in, «shut in, the quest outside», out, again, 59 times in 22 min (A5 18-12, docs/Atascos-2026-12-16.md §8.1).
+    // The caller turns each landing into the door's step tile (RouteNet::doorStep) and marks that one tile blocked in
+    // the route's box, keeping any tile within 1 of the hero or of the walk's start so it can leave.
+    inline std::vector<std::pair<int, int>> landingsToAvoid(const std::vector<Door>& doors, int goalX, int goalY)
+    {
+        std::vector<std::pair<int, int>> out;
+        for (const Door& d : doors)
+        {
+            if (!d.box || !d.landings || inBox(d, goalX, goalY) || cheb(d.toX, d.toY, goalX, goalY) <= 6 ||
+                cheb(d.fromX, d.fromY, goalX, goalY) <= 3)
+            {
+                continue;
+            }
+            const std::pair<int, int> p{d.fromX, d.fromY};
+            if (std::find(out.begin(), out.end(), p) == out.end())
+            {
+                out.push_back(p);
+            }
+        }
+        return out;
+    }
+
     // Where to step to go through the door landing at (landX, landY): the cave's trigger zone if the script has one
     // near it; else the stair anchor nearest the hero; else the landing itself.
     inline void stepFor(int landX, int landY, int heroX, int heroY, const std::pair<int, int>* cave,

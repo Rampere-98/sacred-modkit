@@ -3,6 +3,7 @@
 #include "game/combat_learn.h"
 #include "game/click_walk.h"
 #include "game/hero_profile.h"
+#include "game/route_net.h"
 #include "game/world_tiles.h"
 #include <queue>
 #include "game/frame_hooks.h"
@@ -2109,6 +2110,30 @@ bool MapMemory::routeWideAsync(int layer, int fromX, int fromY, int toX, int toY
 bool MapMemory::routeWithin(int layer, int fromX, int fromY, int toX, int toY, int kMargin,
                             std::vector<std::pair<int, int>>& out, uint32_t maxMs)
 {
+    // Not over the door of a house that is not the goal's (A5, 2026-12-18: 59 entries into Tyr_MH_1 in 22 min, the
+    // far goal's walk crossing its door); with no way round, or none avoided, as before.
+    const DWORD startedAt = GetTickCount();
+    bool avoided = false;
+    if (routeWithinImpl(layer, fromX, fromY, toX, toY, kMargin, out, maxMs, true, &avoided))
+    {
+        return true;
+    }
+    if (!avoided)
+    {
+        return false;
+    }
+    const DWORD spent = GetTickCount() - startedAt;
+    if (maxMs != 0xFFFFFFFFu && spent >= maxMs)
+    {
+        return false;
+    }
+    return routeWithinImpl(layer, fromX, fromY, toX, toY, kMargin, out, maxMs == 0xFFFFFFFFu ? maxMs : maxMs - spent, false,
+                           nullptr);
+}
+
+bool MapMemory::routeWithinImpl(int layer, int fromX, int fromY, int toX, int toY, int kMargin,
+                                std::vector<std::pair<int, int>>& out, uint32_t maxMs, bool avoidDoors, bool* avoided)
+{
     const DWORD enteredAt = GetTickCount();
     // Where a slow route's time went (the coordinator, 2026-11-16 20:15: stretches of a 24-tile margin took 1.5-5 s
     // live, «0 in the search»): the wait for the map's lock, the box made from the map, the world files read in, the
@@ -2322,6 +2347,39 @@ bool MapMemory::routeWithin(int layer, int fromX, int fromY, int toX, int toY, i
                 if (x >= x0 && y >= y0 && x < x0 + w && y < y0 + h)
                 {
                     step[static_cast<size_t>(y - y0) * w + (x - x0)] = opens ? 12 : 0;
+                }
+            }
+        }
+    }
+    if (avoidDoors && layer == 0)
+    {
+        // The doors of the houses that are not the goal's: the landing's own tile and its neighbours within 2 are shut
+        // (RouteNet's doorStep reads the game's memory, so it is not asked from this thread; the step tile of a door
+        // lies within 2 of its landing: 1166,3120 for 1168,3120). Kept open within 1 of either end, so the walk can
+        // start and end beside one.
+        std::vector<std::pair<int, int>> avoid;
+        RouteNet::landingsToAvoid(toX, toY, avoid);
+        for (const auto& [lx, ly] : avoid)
+        {
+            for (int oy = -2; oy <= 2; ++oy)
+            {
+                for (int ox = -2; ox <= 2; ++ox)
+                {
+                    const int ax = lx + ox, ay = ly + oy;
+                    if (ax >= x0 && ay >= y0 && ax < x0 + w && ay < y0 + h &&
+                        std::max(std::abs(ax - fromX), std::abs(ay - fromY)) > 1 &&
+                        std::max(std::abs(ax - toX), std::abs(ay - toY)) > 1)
+                    {
+                        uint8_t& v = step[static_cast<size_t>(ay - y0) * w + (ax - x0)];
+                        if (v)
+                        {
+                            v = 0;
+                            if (avoided)
+                            {
+                                *avoided = true;
+                            }
+                        }
+                    }
                 }
             }
         }

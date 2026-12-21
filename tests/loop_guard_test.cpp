@@ -141,6 +141,32 @@ int main()
         }
         CHECK(!goalDoorsBarred(v, goal, s + 1));
     }
+    // 10. All ways barred: the oldest one is freed after a minute; some way free or too soon: nothing.
+    {
+        std::vector<Use> u;
+        const std::vector<uint64_t> cells{A, B};
+        CHECK(freeWhenAllBarred(u, cells, 1000) == -1);                  // nothing used: both free
+        note(u, A, 10 * S);
+        note(u, B, 12 * S);
+        note(u, A, 20 * S);
+        note(u, B, 22 * S);
+        note(u, A, 30 * S);
+        CHECK(freeWhenAllBarred(u, cells, 31 * S) == -1);                // B has 2 uses only: not barred
+        note(u, B, 32 * S);
+        CHECK(wayOutBarred(u, A, 33 * S) && wayOutBarred(u, B, 33 * S));
+        CHECK(freeWhenAllBarred(u, cells, 33 * S) == -1);                // the oldest (A, 30 s) used 3 s ago: wait
+        CHECK(freeWhenAllBarred(u, cells, 31 * S + MIN) == 0);           // A's last use 30 s, B's 32 s: A is the oldest, 61 s on
+        CHECK(freeWhenAllBarred(u, cells, 32 * S + MIN) == 0);           // A 62 s since, B 60 s: A
+        CHECK(freeWhenAllBarred(u, {C}, 33 * S) == -1);                  // C never used: free
+        CHECK(freeWhenAllBarred(u, {}, 33 * S) == -1);                   // no ways
+        // After 30 min the bars lapse by themselves: nothing to free.
+        CHECK(freeWhenAllBarred(u, cells, 32 * S + 31 * MIN) == -1);
+        // A freed way used again (a new use) is not freed again for a minute.
+        note(u, A, 32 * S + MIN);
+        CHECK(freeWhenAllBarred(u, cells, 32 * S + MIN + 10 * S) == 1);  // now B (last 32 s) is the oldest, 70 s ago
+        note(u, B, 32 * S + MIN + 10 * S);
+        CHECK(freeWhenAllBarred(u, cells, 32 * S + MIN + 20 * S) == -1); // both used within the minute
+    }
     if (g_failed)
     {
         std::printf("loop_guard_test: %d failed\n", g_failed);

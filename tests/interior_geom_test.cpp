@@ -106,6 +106,23 @@ int main()
         CHECK(sx == 52 && sy == 50);            // a tie keeps the first
     }
 
+    // landingsToAvoid: Tyr_MH_1 (A5 18-12): outside landing 1168,3120, inside landing 4673,5110, box 4622..4673 x 5075..5115.
+    {
+        const std::vector<Door> ds{door(4622, 5075, 4673, 5115, 1168, 3120, 4673, 5110),
+                                   door(4622, 5075, 4673, 5115, 1168, 3120, 4673, 5110), // the same house's second door end
+                                   door(100, 100, 110, 110, 500, 500, 105, 105, false)};  // no box: never avoided
+        const auto farGoal = landingsToAvoid(ds, 327, 2406);          // the far goal of the loop
+        CHECK(farGoal.size() == 1 && farGoal[0].first == 1168 && farGoal[0].second == 3120); // deduplicated, boxless ignored
+        CHECK(landingsToAvoid(ds, 4674, 5110).empty());             // the goal inside the house: the door is the way
+        CHECK(landingsToAvoid(ds, 4678, 5110).empty());             // within 6 of the inside landing
+        CHECK(landingsToAvoid(ds, 1170, 3122).empty());             // the goal at the house's front (landing within 3)
+        CHECK(landingsToAvoid(ds, 1172, 3120).size() == 1);         // 4 tiles from the landing: still avoided
+        CHECK(landingsToAvoid({}, 0, 0).empty());
+        Door noLand = door(0, 0, 10, 10, 50, 50, 5, 5);
+        noLand.landings = false;
+        CHECK(landingsToAvoid({noLand}, 300, 300).empty());         // net indices invalid: nothing to avoid
+    }
+
     if (g_failed)
     {
         std::printf("%d check(s) failed\n", g_failed);
