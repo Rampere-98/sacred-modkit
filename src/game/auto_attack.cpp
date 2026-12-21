@@ -9100,7 +9100,8 @@ namespace
             if (best)
             {
                 g_questTravel = true;
-                setIntent(Intent::Shop, "the backpack full or no healing potion: to a merchant");
+                setIntent(Intent::Shop, std::string("the backpack full or no healing potion: to a merchant (why=") +
+                                            Gear::shopWhy() + ")");
                 if (best->id != g_shopId)
                 {
                     LOG("AutoAttack: backpack full, off to merchant {:x} ({:.0f} tiles)", best->id, bestDistance / kTileSize);

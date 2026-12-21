@@ -6216,10 +6216,10 @@ bool Gear::wantsShop()
     return Gear::wantsShopOwn() || prepShopWanted();
 }
 
-bool Gear::wantsShopOwn()
+// No healing potion worth the name left (or asked for) with gold to buy some, buying on: one of the three triggers of
+// wantsShopOwn, apart so shopWhy can name it.
+static bool shopPotions()
 {
-    const DWORD quiet = g_noTripUntil;
-    // A full backpack, or no healing potion left with gold to buy some (and buying on).
     const cCreature* hero = cObjectManager::instance() ? cObjectManager::instance()->hero() : nullptr;
     const uint32_t gold = hero ? *reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(hero) + kGold) : 0;
     // Before they run out (the analyst, 2026-11-10 18:17: 9 of 137 fights below 20 % of health once the last
@@ -6231,9 +6231,22 @@ bool Gear::wantsShopOwn()
     // holds back the seek and the craftsmen's trips (wantsShop), as it did at 2.
     // At 2 left, whatever the stock (the owner, 2026-11-17: the quests first; it was 3 of 8). A backpack near full
     // still sells before it is full (the owner's rule).
-    const bool potions = g_settings.buy && g_healing >= 0 && (g_healing <= 2 || askedNow) && gold >= 200;
+    return g_settings.buy && g_healing >= 0 && (g_healing <= 2 || askedNow) && gold >= 200;
+}
+
+bool Gear::wantsShopOwn()
+{
+    const DWORD quiet = g_noTripUntil;
+    // A full backpack, or no healing potion left with gold to buy some (and buying on).
+    const bool potions = shopPotions();
     return g_ready && g_settings.trips && (g_full || g_nearFull || potions || g_sellTaken) && (!quiet || static_cast<int>(GetTickCount() - quiet) >= 0) &&
            (Act::may(Act::Kind::Sell) || Act::may(Act::Kind::Buy));
+}
+
+const char* Gear::shopWhy()
+{
+    // The first of wantsShopOwn's triggers that holds, for the log of the trip (the analyst, 21-12: «paradas en ciudad»).
+    return g_full ? "full" : g_nearFull ? "nearFull" : shopPotions() ? "potions" : g_sellTaken ? "sellTaken" : "none";
 }
 
 void Gear::askPotions(unsigned long until)

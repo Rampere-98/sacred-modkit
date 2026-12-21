@@ -17,6 +17,8 @@ namespace Gear
     bool wantsShop();
     // The merchant wanted for the backpack or the potions alone (not the town stop's).
     bool wantsShopOwn();
+    // Which trigger of wantsShopOwn holds first: "full", "nearFull", "potions", "sellTaken" or "none" (for the log).
+    const char* shopWhy();
     // The town stop before a change of region (the player, 2026-11-16): called by the auto attack each pass with the
     // region of the next goal when it is not the hero's own (-1 otherwise); the merchant, then the storage chest.
     void prepareFor(int region, int here);
