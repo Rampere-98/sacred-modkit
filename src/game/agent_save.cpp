@@ -377,7 +377,9 @@ namespace
             return true;    // a file stamped ahead of the clock: written just now
         }
         const ULONGLONG ageMs = (current.QuadPart - written.QuadPart) / 10000ull;   // 100 ns ticks
-        return ageMs < static_cast<ULONGLONG>(GetTickCount() - askedTick);
+        // Written since, and left alone for 3 s: a slow save (little memory) is still being written while its
+        // timestamp is fresh (review M4). The caller's 30 s ceiling still ends the wait.
+        return ageMs >= 3000 && ageMs < static_cast<ULONGLONG>(GetTickCount() - askedTick);
     }
 
     // The close for the address space is capped to one in 2 h, kept across closes (a fresh process that starts tight
