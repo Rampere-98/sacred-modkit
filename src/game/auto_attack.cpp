@@ -4,6 +4,7 @@
 #include "game/auto_attack.h"
 #include "game/combat_learn.h"
 #include "game/dead_goal.h"
+#include "game/goal_hold.h"
 #include "game/loop_guard.h"
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
@@ -4000,6 +4001,7 @@ namespace
 
     constexpr double kSignRange = 150.0;                    // tiles: farther quest signs are not goals
     bool goalBlocked(int32_t x, int32_t y, DWORD now);     // travel gave up on it for now
+    int64_t goalBlockedLeftMs(int32_t x, int32_t y, DWORD now, DWORD* until = nullptr); // ms left of that block, 0 none
     bool talkedLately(uint32_t id, DWORD now);              // spoken to a short while ago
     void forgetTalks();                                     // a quest step done: anyone may be spoken to again
 
@@ -4169,6 +4171,11 @@ namespace
     // done nor nearer: at 3 it is skipped (A3 2026-11-17 08:50-08:56: 501, 203 and 402 each «no progress for 25 s on
     // this spot: the goal left 3 min» in turn; A5 202, 38 tiles off, «stuck again: left 10 min», then 701, and back).
     std::unordered_map<int32_t, int> g_orderBlocks;
+    // GoalHold (questTarget): the goal held through a short block, how many of its blocks in a row were held, and the
+    // end tick of the last one counted (a block is counted once, not once a pass).
+    int32_t g_holdFor = 0;
+    int g_holdsInRow = 0;
+    DWORD g_holdUntil = 0;
     // The skips kept beside the exe across the copy's restarts and installs (the coordinator, 2026-11-17: A3 went back
     // to 501 after the install of 12:07, its skip forgotten): SacredBild-skips.txt, a line a quest «number count level
     // done failed ms-left»; read on first use, written after a pass that changed them, removed by AgentSave on a new
@@ -4972,6 +4979,11 @@ namespace
             if (!fresh)
             {
                 g_orderBlocks.erase(p.number);  // a step done or nearer: not stuck on its way
+                if (g_holdFor == p.number)
+                {
+                    g_holdFor = 0;              // and its holds in a row start again
+                    g_holdsInRow = 0;
+                }
             }
             c.best = fresh || p.objectiveKey != c.objective ? p.distance : std::min(c.best, p.distance);
             c.objective = p.objectiveKey;
@@ -5734,6 +5746,47 @@ namespace
             return QuestBook::before(keyOf(a), keyOf(b), forceQuest, kOrderCount);
         });
         questOrderPass(now, heroLv, tooLow);
+        // A short block of the goal followed does not turn the hero away to a goal too far to reach before it frees
+        // (A4 and A5, 2026-12-16: 162 trips A -> B -> A). Before the count below, or each pass would count a block.
+        if (s_keptNumber > 0 && s_keptKind != GoalKind::Giver && !g_questBook.empty() && !g_questBook.front().blocked &&
+            g_questBook.front().number != s_keptNumber)
+        {
+            const auto prevGoal = std::find_if(g_questBook.begin(), g_questBook.end(), [](const QuestGoal& o) {
+                return o.number == s_keptNumber && o.kind == s_keptKind;
+            });
+            if (prevGoal != g_questBook.end() && prevGoal->blocked)
+            {
+                const QuestGoal& next = g_questBook.front();
+                DWORD blockEnd = 0;
+                GoalHold::In in;
+                in.blockedLeftMs = goalBlockedLeftMs(prevGoal->x, prevGoal->y, now, &blockEnd);
+                in.newWayTiles = next.way > 0.0 ? next.way / kTileSize : -1.0;
+                in.newTier = next.tier;
+                in.newForced = forceQuest > 0 && next.number == forceQuest;
+                in.holdsInRow = g_holdFor == s_keptNumber ? g_holdsInRow : 0;
+                if (GoalHold::hold(in))
+                {
+                    if (g_holdFor != s_keptNumber)
+                    {
+                        g_holdFor = s_keptNumber;
+                        g_holdsInRow = 0;
+                        g_holdUntil = 0;
+                    }
+                    if (blockEnd != g_holdUntil)
+                    {
+                        g_holdUntil = blockEnd;     // one more block held, counted once
+                        ++g_holdsInRow;
+                        LOG("AutoAttack: quest {} blocked {} s more: held, not turning to {} ({:.0f} tiles, {} s away), "
+                            "time {}",
+                            s_keptNumber, in.blockedLeftMs / 1000, next.number, in.newWayTiles,
+                            GoalHold::etaMs(in.newWayTiles) / 1000, g_holdsInRow);
+                    }
+                    // s_keptNumber stays: the goal is still the one followed, and the farming runs meanwhile.
+                    g_detouring = false;
+                    return false;
+                }
+            }
+        }
         // The quest followed until now given up by the travel (blocked) for another: counted; three times in a row with
         // no step done nor nearer, it is skipped.
         if (s_keptNumber > 0 && s_keptKind != GoalKind::Giver)
@@ -5767,6 +5820,11 @@ namespace
                 g.way / kTileSize, bandFirst + 1);
         }
         s_keptNumber = g.number;
+        if (g_holdFor != 0 && g_holdFor != g.number)
+        {
+            g_holdFor = 0;      // the order turned to another goal: the holds of the old one start again
+            g_holdsInRow = 0;
+        }
         // A hard cap (the coordinator, 2026-11-17: «ninguna meta seguida más de 45 min sin un paso de misión hecho,
         // pase lo que pase»; A3 501, A5 701, A6 1602 followed 09:10-10:43 and never skipped: the stall clock counts only
         // steps of the quest branch, under 30 s apart, away from the goal and with no new best distance, and shops,
@@ -7078,6 +7136,23 @@ namespace
                              static_cast<uint32_t>(y / kTileSize);
         const auto it = g_travelBlocked.find(key);
         return it != g_travelBlocked.end() && static_cast<int>(now - it->second) < 0;
+    }
+    // The ms still left of the block of a goal's tile (the same key as goalBlocked), 0 when it is not blocked; `until`
+    // gets the tick the block ends. Read only.
+    int64_t goalBlockedLeftMs(int32_t x, int32_t y, DWORD now, DWORD* until)
+    {
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(x / kTileSize)) << 32) |
+                             static_cast<uint32_t>(y / kTileSize);
+        const auto it = g_travelBlocked.find(key);
+        if (it == g_travelBlocked.end() || static_cast<int>(now - it->second) >= 0)
+        {
+            return 0;
+        }
+        if (until)
+        {
+            *until = it->second;
+        }
+        return static_cast<int64_t>(static_cast<int>(it->second - now));
     }
 
     // A walk to a near tile that gets no nearer (seen live: 5 min at 24 tiles from a tile the fill reached but the
