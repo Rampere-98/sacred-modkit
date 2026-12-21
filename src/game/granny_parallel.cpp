@@ -107,6 +107,9 @@ namespace
         std::atomic<int64_t> parallelTicks{0}, totalTicks{0};
     };
     Stats g_stats;
+    // The last walk's size, kept apart from g_stats (those are only summed with [Debug] D3DStats): read by the
+    // animation line of GrannyAsync every 5 s, to see what grows in a long session.
+    std::atomic<uint32_t> g_lastControls{0}, g_lastSkeletons{0};
     uint32_t g_frames = 0;
     std::atomic<uint32_t> g_lostReferences{0};
     DWORD g_nextCheck = 0;
@@ -404,6 +407,11 @@ namespace
             }
         }
         g_stats.walks.fetch_add(1, std::memory_order_relaxed);
+        if (known)
+        {
+            g_lastControls.store(static_cast<uint32_t>(controls.size()), std::memory_order_relaxed);
+            g_lastSkeletons.store(static_cast<uint32_t>(groups.size()), std::memory_order_relaxed);
+        }
         if (!known || groups.size() < 2)
         {
             g_stats.serialWalks.fetch_add(1, std::memory_order_relaxed);
@@ -554,4 +562,9 @@ void GrannyParallel::onFrame()
         g_stats.parallelTicks.exchange(0) * ms / f, g_stats.totalTicks.exchange(0) * ms / f, serial, walks, g_stats.unknownWalks.exchange(0),
         g_stats.checks.exchange(0), g_stats.checkFailures.exchange(0), g_lostReferences.exchange(0));
     g_frames = 0;
+}
+
+GrannyParallel::WalkSize GrannyParallel::lastWalk()
+{
+    return {g_lastControls.load(std::memory_order_relaxed), g_lastSkeletons.load(std::memory_order_relaxed)};
 }

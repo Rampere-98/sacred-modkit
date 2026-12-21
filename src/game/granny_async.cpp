@@ -1,5 +1,6 @@
 #include "game/granny_async.h"
 #include "game/d3d_stats.h"
+#include "game/granny_parallel.h"
 #include "config/debug.h"
 #include "config/render.h"
 #include "log.h"
@@ -324,9 +325,14 @@ void GrannyAsync::onFrame()
     {
         top += Fmt::format(" {:08x} x{}", sites[i].first, sites[i].second);
     }
-    LOG("Animation: per frame advance {:.2f} ms on the worker, game waited {:.2f} ms ({:.1f} waits); first waits at{}",
+    // What the walk holds now (0 and 0 when AnimationThreads is off): it grows over a session when the game keeps
+    // controls or skeletons alive (the advance went from 2 to 11 ms in A4's 47 h).
+    const GrannyParallel::WalkSize walk = GrannyParallel::lastWalk();
+    LOG("Animation: per frame advance {:.2f} ms on the worker, game waited {:.2f} ms ({:.1f} waits); {} controls on {} "
+        "skeletons; first waits at{}",
         g_advanceTicks.exchange(0) * ms, g_waitTicks.exchange(0) * ms,
-        static_cast<double>(g_waits.exchange(0)) / std::max<uint32_t>(frames, 1), top.empty() ? " -" : top);
+        static_cast<double>(g_waits.exchange(0)) / std::max<uint32_t>(frames, 1), walk.controls, walk.skeletons,
+        top.empty() ? " -" : top);
     g_jobs.exchange(0);
     frames = 0;
 }

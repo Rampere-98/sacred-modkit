@@ -10,10 +10,21 @@
 // the threads. The only shared write on the way, the 16-bit reference counts a control's animation handle gets while
 // it samples, is made atomic during that phase. Controls that expired are unlinked and deleted afterwards on the
 // calling thread, as the original walk does. Posing stays as it is.
+#include <cstdint>
+
 namespace GrannyParallel
 {
     // Hooks granny.dll's control walk; call inside a Patch transaction.
     void install();
     // Once per presented frame: statistics with [Debug] D3DStats.
     void onFrame();
+
+    // The size of the last control walk: the animation controls alive and the skeletons they drive (distinct bone
+    // sets). Both 0 until a walk of known controls was seen (also when the hook is off). Any thread.
+    struct WalkSize
+    {
+        uint32_t controls;
+        uint32_t skeletons;
+    };
+    WalkSize lastWalk();
 }

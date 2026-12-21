@@ -10,6 +10,7 @@
 #include "game/gear.h"
 #include "game/map_memory.h"
 #include "game/mem_guard.h"
+#include "game/save_pace.h"
 #include "game/whereabouts.h"
 #include "input/inject.h"
 #include "log.h"
@@ -68,6 +69,21 @@ namespace
     unsigned g_generation = 0;  // each load and each save asked for
     std::atomic<unsigned> g_loads{0};   // each load asked for
     int g_sub = 0;              // the event's kind for the window's thread
+    uint8_t g_causes = 0;       // SavePace::Cause bits of the save wanted (what asked for it)
+    DWORD g_lastSaveAt = 0;     // when the last save (of any kind) was asked for, in this process
+    bool g_haveSaved = false;   // g_lastSaveAt is valid
+
+    // A save wanted for one more cause; it waits in the gate below until SavePace allows it.
+    void addCause(SavePace::Cause cause)
+    {
+        g_causes = static_cast<uint8_t>(g_causes | cause);
+    }
+    // No save wanted any more (dropped, or issued).
+    void clearWanted()
+    {
+        g_saveWanted = false;
+        g_causes = 0;
+    }
     alignas(8) uint8_t g_event[0x40] = {};
     // Kept beside the slot across the copy's restarts (the live verifier, 2026-11-11: an install restarts all 8
     // every half hour, the deaths counted and the places shunned were forgotten, A3 back at once where it died):
@@ -80,6 +96,7 @@ namespace
     // «where the hero died lately» and A6 farmed the same pocket 6.8 h). In memory only, 30 min each.
     std::vector<AgentSave::DeathSpot> g_stuckSpots;
     bool g_lastDeathStuck = false;
+    std::time_t g_lastDeathStuckAt = 0;   // when it was set, for SacredBild-deaths.txt
 
     void writeDeaths()
     {
@@ -97,6 +114,13 @@ namespace
         {
             std::fprintf(f, "%d %d %lld\n", d.x, d.y, static_cast<long long>(d.at));
         }
+        // After the deaths, so an older dll (its scan stops at the first line that is not three numbers) still reads
+        // the deaths above: the places stuck in (30 min) and whether the last death was a stuck, with its time.
+        for (const AgentSave::DeathSpot& d : g_stuckSpots)
+        {
+            std::fprintf(f, "S %d %d %lld\n", d.x, d.y, static_cast<long long>(d.at));
+        }
+        std::fprintf(f, "L %d %lld\n", g_lastDeathStuck ? 1 : 0, static_cast<long long>(g_lastDeathStuckAt));
         std::fclose(f);
     }
 
@@ -113,18 +137,36 @@ namespace
             g_deathsSinceSave = deaths;
         }
         const long long now = static_cast<long long>(std::time(nullptr));
-        int x = 0, y = 0;
-        long long at = 0;
-        while (std::fscanf(f, "%d %d %lld", &x, &y, &at) == 3)
+        // Line by line: "x y at" (a death spot, 4 h), "S x y at" (a stuck spot, 30 min), "L flag at" (the last death
+        // was a stuck, honoured for 10 min). Files from before have only the first kind.
+        char line[128];
+        if (std::fgets(line, sizeof(line), f))   // the rest of the first line (the count, read above)
         {
-            if (now - at < 14400)
+            while (std::fgets(line, sizeof(line), f))
             {
-                g_spots.push_back({x, y, static_cast<std::time_t>(at)});
+                int x = 0, y = 0, flag = 0;
+                long long at = 0;
+                if (std::sscanf(line, "S %d %d %lld", &x, &y, &at) == 3)
+                {
+                    if (now - at < 1800)
+                    {
+                        g_stuckSpots.push_back({x, y, static_cast<std::time_t>(at)});
+                    }
+                }
+                else if (std::sscanf(line, "L %d %lld", &flag, &at) == 2)
+                {
+                    g_lastDeathStuck = flag != 0 && now - at < 600;
+                    g_lastDeathStuckAt = static_cast<std::time_t>(at);
+                }
+                else if (std::sscanf(line, "%d %d %lld", &x, &y, &at) == 3 && now - at < 14400)
+                {
+                    g_spots.push_back({x, y, static_cast<std::time_t>(at)});
+                }
             }
         }
         std::fclose(f);
-        LOG("AgentSave: {} deaths since the last save and {} places shunned, kept from before", g_deathsSinceSave,
-            g_spots.size());
+        LOG("AgentSave: {} deaths since the last save and {} places shunned ({} stuck), kept from before",
+            g_deathsSinceSave, g_spots.size(), g_stuckSpots.size());
     }
 
     bool exeMatches()
@@ -217,6 +259,7 @@ namespace
         MoveFileExW(g_path.c_str(), oldSave.c_str(), MOVEFILE_REPLACE_EXISTING);
         g_deathsSinceSave = 0;
         g_spots.clear();
+        g_stuckSpots.clear();   // a new hero does not inherit the places the last one stuck in
         writeDeaths();
         LOG("AgentSave: the save is set aside as GAME{:02d}.OLD{} (its backup .OLDBAK{}), a new game from the start", g_slot,
             std::string(suffix.begin(), suffix.end()), std::string(suffix.begin(), suffix.end()));
@@ -325,7 +368,7 @@ namespace
         g_sub = 1;
         g_actionAt = now;
         g_actionSave = false;
-        g_saveWanted = false;
+        clearWanted();
         g_diedSince = false;
         ++g_generation;
         Inject::call(&sendEvent, nullptr);
@@ -342,15 +385,25 @@ unsigned AgentSave::generation()
     return g_generation;
 }
 
+namespace
+{
+    // A quest, a visit or a level asks for a save. Not the journal first read after a load (seen live: A4 saved 22 s
+    // after loading, nothing done).
+    void wantSave(SavePace::Cause cause)
+    {
+        if (g_actionAt && GetTickCount() - g_actionAt < 90000 && g_sub == 1)
+        {
+            return;
+        }
+        g_saveWanted = true;
+        g_periodicSave = false;
+        addCause(cause);
+    }
+}
+
 void AgentSave::questDone()
 {
-    // Not the journal first read after a load (seen live: A4 saved 22 s after loading, nothing done).
-    if (g_actionAt && GetTickCount() - g_actionAt < 90000 && g_sub == 1)
-    {
-        return;
-    }
-    g_saveWanted = true;
-    g_periodicSave = false;
+    wantSave(SavePace::Quest);
 }
 
 namespace
@@ -369,13 +422,13 @@ void AgentSave::visitDone(const char* where)
     {
         LOG("AgentSave: {} done: a save is due", where);
     }
-    questDone();
+    wantSave(SavePace::Visit);
 }
 
 void AgentSave::levelUp()
 {
     LOG("AgentSave: a level gained: a save is due");
-    questDone();
+    wantSave(SavePace::Level);
 }
 
 namespace
@@ -417,6 +470,7 @@ namespace
         // personaje»): its deaths and the places shunned were the last hero's.
         g_deathsSinceSave = 0;
         g_spots.clear();
+        g_stuckSpots.clear();   // a new hero does not inherit the places the last one stuck in
         writeDeaths();
         LOG("AgentSave: a new game with class {} begun from the start menu: deaths and places shunned reset", g_newClass);
     }
@@ -536,7 +590,7 @@ void AgentSave::onFrame()
             s_told = true;
             LOG("AgentSave: a laboratory cheat is on: this game is not saved while it is");
         }
-        g_saveWanted = false;
+        clearWanted();
         return;
     }
     // A save every 10 minutes too (the live verifier, four times: A8 lost a level 13 and A3 a level 8 with 25 000
@@ -561,6 +615,7 @@ void AgentSave::onFrame()
                 LOG("AgentSave: 10 minutes played: a save is due");
                 g_saveWanted = true;
                 g_periodicSave = true;
+                addCause(SavePace::Periodic);
             }
         }
     }
@@ -582,6 +637,7 @@ void AgentSave::onFrame()
             g_saveWanted = true;
             g_periodicSave = false;
             g_restartSave = true;
+            addCause(SavePace::Restart);
             LOG("AgentSave: a restart is coming: a save due");
             // The agent's map too (written each 15 min only; on its own thread): the copy is about to be closed.
             MapMemory::save(now, 1);
@@ -677,6 +733,7 @@ void AgentSave::onFrame()
         // told: no fight was lost.
         ++g_deathsSinceSave;
         g_lastDeathStuck = true;
+        g_lastDeathStuckAt = std::time(nullptr);
         g_stuckSpots.push_back({tx, ty, std::time(nullptr)});
         LOG("AgentSave: stuck 5 min: counted as death {} since the last save (tile {},{} shunned 30 min)", g_deathsSinceSave,
             tx, ty);
@@ -746,6 +803,22 @@ void AgentSave::onFrame()
     if (!g_saveWanted)
     {
         s_wantedSince = 0;
+        g_causes = 0;
+        return;
+    }
+    // At most one save every 5 min for a quest, 15 min for the rest (SavePace; a restart never waits). Before
+    // s_wantedSince starts counting, so that a save held back is not "overdue" for the fight and potion waits below.
+    if (const DWORD sinceSave = g_haveSaved ? now - g_lastSaveAt : SavePace::kNever;
+        !SavePace::saveNow(g_causes, sinceSave))
+    {
+        static DWORD s_pacedTold = 0;
+        if (now - s_pacedTold > 60000)
+        {
+            s_pacedTold = now;
+            LOG("AgentSave: {}: paced, {} s since the last save, {} s left [{}]", SavePace::label(g_causes),
+                sinceSave / 1000, SavePace::waitMs(g_causes, sinceSave) / 1000, SavePace::list(g_causes));
+        }
+        s_wantedSince = 0;
         return;
     }
     if (!s_wantedSince)
@@ -754,7 +827,7 @@ void AgentSave::onFrame()
     }
     if (g_diedSince)
     {
-        g_saveWanted = false;
+        clearWanted();
         g_diedSince = false;    // the quests from here on count again
         LOG("AgentSave: a quest done, but the hero died since the last save: not saved");
         return;
@@ -792,7 +865,7 @@ void AgentSave::onFrame()
     if (g_periodicSave && !g_restartSave && Gear::healingLeft() >= 0 && Gear::healingLeft() <= 2)
     {
         LOG("AgentSave: the 10-minute save dropped (two healing potions or fewer: the merchant first)");
-        g_saveWanted = false;
+        clearWanted();
         g_periodicSave = false;
         return;
     }
@@ -899,7 +972,7 @@ void AgentSave::onFrame()
         if (largest < (24u << 20))
         {
             LOG("AgentSave: under 24 MB free in one piece: no save now, the game would crash building it");
-            g_saveWanted = false;
+            clearWanted();
             g_restartSave = false;
             return;
         }
@@ -910,7 +983,7 @@ void AgentSave::onFrame()
     // restart loads the last one.
     if (AutoAttack::freshQuestFailure())
     {
-        g_saveWanted = false;
+        clearWanted();
         if (g_restartSave)
         {
             g_restartSave = false;
@@ -927,10 +1000,13 @@ void AgentSave::onFrame()
     {
         CopyFileW(g_path.c_str(), backup.c_str(), FALSE);
     }
-    LOG("AgentSave: {}: saving GAME{:02d} ({} of {} health)",
-        g_restartSave ? "a restart coming" : g_periodicSave ? "10 minutes played" : "a quest done", g_slot,
-        health, hero->maxHealth);
-    g_saveWanted = false;
+    // The label keeps the old texts (a restart coming, 10 minutes played, a quest done); a visit and a level, which
+    // were "a quest done" too, are told apart, and every cause is listed at the end.
+    LOG("AgentSave: {}: saving GAME{:02d} ({} of {} health) [{}]", SavePace::label(g_causes), g_slot, health,
+        hero->maxHealth, SavePace::list(g_causes));
+    clearWanted();
+    g_lastSaveAt = now;
+    g_haveSaved = true;
     g_periodicSave = false;
     g_restartSave = false;
     g_deathsSinceSave = 0;
