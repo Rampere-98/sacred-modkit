@@ -711,6 +711,15 @@ namespace
                 SavePace::list(g_causes), g_haveSaved ? (now - g_lastSaveAt) / 1000 : 0);
         }
         clearWanted();
+        if (g_exitAfterSave)
+        {
+            // A clean close still waits for its save (the reviewer, 22-12: a death or a stuck reload in the wait
+            // dropped it and the close ended only at its time limit): asked for again.
+            g_saveWanted = true;
+            g_restartSave = true;
+            addCause(SavePace::Restart);
+            LOG("AgentSave: {}: the clean close's save asked for again after this load", why);
+        }
         g_diedSince = false;
         ++g_generation;
         Inject::call(&sendEvent, nullptr);
@@ -730,6 +739,11 @@ unsigned AgentSave::generation()
 unsigned AgentSave::newGames()
 {
     return g_newGames.load();
+}
+
+unsigned AgentSave::epoch()
+{
+    return g_loads.load() + g_newGames.load();
 }
 
 namespace

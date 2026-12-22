@@ -51,6 +51,9 @@ namespace AgentSave
     unsigned loads();
     // Counted up at each new game begun from the start menu (another hero: what a copy kept for one is not the next's).
     unsigned newGames();
+    // loads() + newGames(): what is kept for the game in the slot and no longer holds after a load or for a new hero
+    // (the saves do not count: the reviewer, 22-12).
+    unsigned epoch();
     // Deaths since this copy's slot was last written: the same game loaded again and again (kept across the loads).
     int deathsSinceSave();
 
