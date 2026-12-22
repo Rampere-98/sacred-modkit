@@ -11215,18 +11215,45 @@ namespace
                         }
                         LOG("AutoAttack: at the script's spot {},{} of quest {}", s_spotX, s_spotY, spotQuest);
                         s_spotUntil = 0;
-                        s_spotHoldUntil = now + 45000;
+                        s_spotHoldUntil = now + 90000;
                     }
                     else if (s_spotUntil)
                     {
                         LOG("AutoAttack: the script's spot {},{} of quest {} not reached in 2 min: left", s_spotX, s_spotY, spotQuest);
                         s_spotUntil = 0;
                     }
+                    bool holdEnded = false;
                     if (s_spotHoldUntil && static_cast<int>(s_spotHoldUntil - now) > 0)
                     {
                         atSpot = true;
                         g_homeX = static_cast<int32_t>((s_spotX + 0.5) * kTileSize);
                         g_homeY = static_cast<int32_t>((s_spotY + 0.5) * kTileSize);
+                    }
+                    else if (s_spotHoldUntil)
+                    {
+                        s_spotHoldUntil = 0;
+                        holdEnded = true;       // the hold at a spot is over: the next spot is gone to at once (below)
+                    }
+                    // The next spot of the script straight after a hold, with no return to the centre and no 10 s there
+                    // (A5 03:19-03:20, quest 10261: the hero walked back to the centre, its goal already parked 60 min
+                    // for «no nearer», and the next spot 10 tiles on was never reached).
+                    if (holdEnded && spotQuest > 0 && s_spotsThisVisit < kMaxSpotsPerVisit)
+                    {
+                        ScriptGoals::Spot next{};
+                        if (ScriptGoals::nextSpot(scriptSpots(), spotQuest, gtx, gty, static_cast<int>(self->x / kTileSize),
+                                                  static_cast<int>(self->y / kTileSize), s_spotsDone, 8.0, 60.0, &next))
+                        {
+                            ++s_spotsThisVisit;
+                            s_spotsDone.push_back(next);
+                            s_spotX = next.x;
+                            s_spotY = next.y;
+                            s_spotUntil = now + 120000;
+                            s_spotVisitAt = now ? now : 1;
+                            s_pinSince = 0;
+                            LOG("AutoAttack: the script's spot held: straight on to the next spot {},{} (quest {}, spot {} of "
+                                "at most {})",
+                                next.x, next.y, spotQuest, s_spotsThisVisit, kMaxSpotsPerVisit);
+                        }
                     }
                     if (pinKey != s_pinKey || !where.shutIn)
                     {
@@ -11294,6 +11321,13 @@ namespace
                         s_pinSince = 0;     // at the script's spot: the shut-in timer of the centre starts again afterwards
                         s_yardUntil = 0;
                         yard = false;
+                    }
+                    // A spot of the script just chosen: the next pass walks to it. The centre is not walked to (nor
+                    // parked 60 min for «no nearer») with the visit under way.
+                    if (s_spotUntil)
+                    {
+                        g_roamAt = 0;
+                        return;
                     }
                     if (!yard && !atSpot && !chestNear && wd > 0.6 * kTileSize && !approachStalled(wx, wy, wd, now))
                     {

@@ -27,6 +27,11 @@ int main()
     // Guards visited: the woman is next (the room the hero never entered).
     CHECK(nextSpot(all, 10261, 4084, 659, 4118, 664, {{10261, 4121, 661}, {10261, 4117, 665}}, 8.0, 60.0, &s) && s.x == 4127 &&
           s.y == 674);
+    // Straight after a hold (A5 03:19: the hero stands at the first spot, 4117,665, held there): the next spot is the
+    // woman's, at once, from where the hero stands; the guard at 4121,661 lies within doneRadius of the first.
+    CHECK(nextSpot(all, 10261, 4084, 659, 4117, 665, {{10261, 4117, 665}}, 8.0, 60.0, &s) && s.x == 4127 && s.y == 674);
+    // The woman's spot held too: nothing left after the hold (the caller keeps its old way).
+    CHECK(!nextSpot(all, 10261, 4084, 659, 4127, 674, {{10261, 4117, 665}, {10261, 4127, 674}}, 8.0, 60.0, &s));
     // All visited: nothing left, the caller goes back to its old behaviour.
     CHECK(!nextSpot(all, 10261, 4084, 659, 4127, 674, {{10261, 4127, 674}, {10261, 4121, 661}}, 8.0, 60.0, &s));
     // Another quest's spot is never offered; a spot far from the circle is another stage.
