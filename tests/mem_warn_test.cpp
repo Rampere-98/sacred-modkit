@@ -133,6 +133,26 @@ int main()
         CHECK(closeNow(Level::CloseNow, fought, 40 * MIN, 5 * MIN));
     }
 
+    // pushAt: a reading seconds after the last (a save's) takes its place and does not hide the fall.
+    {
+        Window w{};
+        pushAt(w, {700, 2000}, 1000);
+        pushAt(w, {560, 2000}, 301000);
+        pushAt(w, {420, 2000}, 601000);
+        CHECK(assess(w) == Level::CloseSoon);       // 420 < 300 + (700 - 420) / 2
+        pushAt(w, {420, 2000}, 607000);             // the save, 6 s later
+        CHECK(w.n == 3 && w.r[0].largestMb == 700 && w.r[1].largestMb == 560 && w.r[2].largestMb == 420);
+        CHECK(assess(w) == Level::CloseSoon);
+        Window old{};                               // what push alone did: the fall hidden
+        push(old, {700, 2000});
+        push(old, {560, 2000});
+        push(old, {420, 2000});
+        push(old, {420, 2000});
+        CHECK(assess(old) == Level::Ok);
+        pushAt(w, {410, 2000}, 907000);             // five minutes on: a reading of its own
+        CHECK(w.r[0].largestMb == 560 && w.r[2].largestMb == 410);
+    }
+
     if (g_failed)
     {
         std::printf("mem_warn_test: %d failed\n", g_failed);

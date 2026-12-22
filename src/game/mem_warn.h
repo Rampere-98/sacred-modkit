@@ -41,7 +41,10 @@ namespace MemWarn
     {
         Reading r[3];
         uint32_t n;
+        uint32_t lastAtMs;   // tick of the newest reading (pushAt)
     };
+
+    constexpr uint32_t kSameReadingMs = 60u * 1000u;    // a reading this soon after the last takes its place
 
     inline void push(Window& w, Reading reading)
     {
@@ -53,6 +56,21 @@ namespace MemWarn
         w.r[0] = w.r[1];
         w.r[1] = w.r[2];
         w.r[2] = reading;
+    }
+
+    // As push, but a reading within kSameReadingMs of the last one replaces it: a save reads seconds after the
+    // 5 min reading, and two equal readings in a row hid a fall from the projection (A4, 22-12 09:11: 463 and 463).
+    inline void pushAt(Window& w, Reading reading, uint32_t nowMs)
+    {
+        if (w.n > 0 && nowMs - w.lastAtMs < kSameReadingMs)
+        {
+            w.r[w.n - 1] = reading;
+        }
+        else
+        {
+            push(w, reading);
+        }
+        w.lastAtMs = nowMs;
     }
 
     enum class Level : uint8_t

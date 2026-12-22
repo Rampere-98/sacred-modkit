@@ -616,7 +616,7 @@ namespace
     {
         size_t largest = 0, total = 0;
         measureFreeSpace(largest, total);
-        MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
+        MemWarn::pushAt(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)}, GetTickCount());
         logCensus();
     }
 
@@ -652,7 +652,7 @@ namespace
         {
             size_t largest = 0, total = 0;
             measureFreeSpace(largest, total);
-            MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
+            MemWarn::pushAt(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)}, GetTickCount());
             if (!freshProcess && MemGuard::tooTightToLoad(largest >> 20, total >> 20))
             {
                 if (!mayCloseByItself(why))
@@ -1390,7 +1390,7 @@ void AgentSave::onFrame()
             }
         }
         LOG("AgentSave: free address space {} MB, the largest piece {} MB", total >> 20, largest >> 20);
-        MemWarn::push(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)});
+        MemWarn::pushAt(g_memWindow, {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)}, GetTickCount());
         if (largest < (24u << 20))
         {
             LOG("AgentSave: under 24 MB free in one piece: no save now, the game would crash building it");
