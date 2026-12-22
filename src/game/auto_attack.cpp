@@ -25,6 +25,7 @@
 #include "game/skip_line.h"
 #include "game/stuck_reload.h"
 #include "game/trip_gate.h"
+#include "game/visit_again.h"
 #include "game/zone_rules.h"
 #include "game/gear.h"
 #include "game/auto_start.h"
@@ -4933,6 +4934,7 @@ namespace
     int32_t g_giverFollowed = 0;
     DWORD g_giverFollowedLast = 0;
     std::unordered_map<int32_t, GiverClock::State> g_giverTime;     // the clock of a giver (GiverClock::step)
+    std::unordered_map<int32_t, int> g_visitCount;      // the times a DQ_ giver was gone to again for the wait alone
 
     // The order's head and the quests skipped before it (the owner, 2026-11-17): the first of the list neither done
     // nor failed is «next»; each before the goal picked is skipped with its reason, logged once in 30 min. The goal
@@ -5756,6 +5758,7 @@ namespace
                 s_visitedGames = AgentSave::newGames();
                 s_visited.clear();
                 g_giverTime.clear();     // the last hero's giver clocks (GiverClock) go with the givers it came to
+                g_visitCount.clear();
                 s_visitedRead = true;
             }
             if (!s_visitedRead)
@@ -5815,6 +5818,10 @@ namespace
                 // A giver come to whose quest was not taken (its sign not shown yet: a quest before it, the hero's
                 // level) is gone to again once the hero has gained a level or done a quest since (the coordinator,
                 // 2026-11-17: 40 quests so in the 8 copies, A5's 151 among them, the giver never tried again).
+                if (inJournal)
+                {
+                    g_visitCount.erase(q.number);     // taken, done or failed: no more visits to count
+                }
                 if (onOffer && !inJournal)
                 {
                     static std::unordered_map<int32_t, std::pair<int, int>> s_visitedWhen;    // level, quests done
@@ -5825,10 +5832,17 @@ namespace
                         // BR): gone to again after 30 min too, not left for good.
                         static std::unordered_map<int32_t, DWORD> s_visitedTick;
                         const auto [tick, freshTick] = s_visitedTick.try_emplace(q.number, now);
-                        const bool dqAgain = q.number >= 10000 && !freshTick && now - tick->second > 1800000;
+                        // The wait grows with each time it found nothing: 30 min, 2 h, 8 h, 24 h (VisitAgain).
+                        const auto visits = g_visitCount.find(q.number);
+                        const bool dqAgain = q.number >= 10000 && !freshTick &&
+                                             now - tick->second > VisitAgain::waitMs(visits == g_visitCount.end() ? 0 : visits->second);
                         if (!fresh && heroLv > 0 &&
                             (heroLv > when->second.first || g_questsDone > when->second.second || dqAgain))
                         {
+                            if (dqAgain)
+                            {
+                                ++g_visitCount[q.number];
+                            }
                             s_visited.erase(v);
                             g_giverTime.erase(q.number);
                             LOG("AutoAttack: the giver of quest {} gone to again: the hero has gained a level or done a "
