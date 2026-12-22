@@ -1,0 +1,91 @@
+// Build: g++ -std=c++20 -Wall -Wextra -Isrc/game tests/order_clock_test.cpp -o t && ./t
+#include "order_clock.h"
+
+#include <cstdio>
+
+using namespace OrderClock;
+
+static int g_failed = 0;
+#define CHECK(cond)                                                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(cond))                                                                                                   \
+        {                                                                                                              \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                                                \
+            ++g_failed;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+int main()
+{
+    // A5, 22-12, quest 15021: an earlier visit stalled 113 tiles off; the next sets out 2582 tiles off and walks
+    // 33 min to 586 tiles. The way is no stall.
+    {
+        Stall s;
+        reset(s, 300.0);
+        uint32_t stalled = 0;
+        for (int i = 0; i < 600; ++i)            // 10 min standing 113 tiles off, a tick a second (the first is the way there)
+        {
+            stalled = tick(s, 1000, 113.0);
+        }
+        CHECK(stalled == 599000);
+        stalled = tick(s, 3600000, 2582.0);      // back an hour later, from far off
+        CHECK(stalled == 599000);                // what stalled before is kept
+        double d = 2582.0;
+        for (int i = 0; i < 1996; ++i)           // a tile a second, down to 586
+        {
+            d -= 1.0;
+            stalled = tick(s, 1000, d);
+        }
+        CHECK(d == 586.0);
+        CHECK(stalled < 599000 + 15000);         // never more than the last ten tiles' seconds on top
+        for (int i = 0; i < 590; ++i)            // then it stands there: that counts, on top of the 10 min
+        {
+            stalled = tick(s, 1000, 586.0);
+        }
+        CHECK(stalled > 1180000 && stalled <= 1200000);
+        stalled = tick(s, 20000, 586.0);
+        CHECK(stalled > 1200000);                // the 20 min reached
+    }
+    // At the goal's place no time counts.
+    {
+        Stall s;
+        reset(s, 40.0);
+        uint32_t stalled = 0;
+        for (int i = 0; i < 3000; ++i)
+        {
+            stalled = tick(s, 1000, 12.0);
+        }
+        CHECK(stalled == 0);
+    }
+    // A gap of 30 s or more is not time gone for the goal.
+    {
+        Stall s;
+        reset(s, 200.0);
+        CHECK(tick(s, 29000, 200.0) == 29000);
+        CHECK(tick(s, 30000, 200.0) == 29000);
+    }
+    // Going to and fro between two goals with nothing gained still adds up (A5, the night of 17-11).
+    {
+        Stall s;
+        reset(s, 200.0);
+        uint32_t stalled = 0;
+        for (int visit = 0; visit < 5; ++visit)
+        {
+            stalled = tick(s, 600000, 200.0);    // back from the other goal
+            for (int i = 0; i < 300; ++i)        // 5 min here, no nearer
+            {
+                stalled = tick(s, 1000, 200.0);
+            }
+        }
+        CHECK(stalled == 1500000);
+    }
+
+    if (g_failed)
+    {
+        std::printf("order_clock_test: %d failed\n", g_failed);
+        return 1;
+    }
+    std::printf("order_clock_test: all passed\n");
+    return 0;
+}

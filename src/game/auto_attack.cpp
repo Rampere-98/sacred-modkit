@@ -18,6 +18,7 @@
 #include "game/no_node_goal.h"
 #include "game/order_park.h"
 #include "game/portal_join.h"
+#include "game/order_clock.h"
 #include "game/script_foes.h"
 #include "game/script_goals.h"
 #include "game/quest_fetch.h"
@@ -5341,9 +5342,10 @@ namespace
         // One clock a quest: going between two goals no longer starts each one's time anew (A5, the night of 17-11).
         struct Clock
         {
-            DWORD last = 0, spent = 0;
+            DWORD last = 0;
             double best = 0.0;
             uint32_t objective = 0;
+            OrderClock::Stall stall;
         };
         static std::unordered_map<int32_t, Clock> s_clocks;
         // A new game in this process: the last hero's clocks are not the new one's (review 21-12, C3).
@@ -5405,25 +5407,22 @@ namespace
             }
             c.best = fresh || p.objectiveKey != c.objective ? p.distance : std::min(c.best, p.distance);
             c.objective = p.objectiveKey;
-            c.spent = 0;
+            OrderClock::reset(c.stall, p.distance / kTileSize);
             c.last = now;
             return;
         }
         // At the goal's place (killing there, waiting for something): not stalled, whatever the distance does
-        // (review Q3).
-        if (now - c.last < 30000 && p.distance > 15.0 * kTileSize)
-        {
-            c.spent += now - c.last;
-        }
+        // (review Q3). Nor on the way to it while the hero gets nearer within this visit (order_clock.h).
+        const uint32_t stalled = OrderClock::tick(c.stall, now - c.last, p.distance / kTileSize);
         c.last = now;
         // An escort or one with a deadline: 40 min, but 20 once it has been skipped before.
         const auto before = g_orderSkips.find(p.number);
         const bool skippedBefore = before != g_orderSkips.end() && before->second.count > 0;
-        if (c.spent > (p.tier >= 2 && !skippedBefore ? 2400000u : 1200000u))
+        if (stalled > (p.tier >= 2 && !skippedBefore ? 2400000u : 1200000u))
         {
             orderSkip(p.number, now, p.tier >= 2 ? "gone for 40 min, no step done nor nearer"
                                                  : "gone for 20 min, no step done nor nearer");
-            c.spent = 0;
+            OrderClock::reset(c.stall, p.distance / kTileSize);
         }
     }
 
