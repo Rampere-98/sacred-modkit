@@ -5,6 +5,7 @@
 #include "game/combat_learn.h"
 #include "game/dead_goal.h"
 #include "game/escort_search.h"
+#include "game/giver_clock.h"
 #include "game/goal_hold.h"
 #include "game/horse_jam.h"
 #include "game/closer_fallback.h"
@@ -4927,11 +4928,11 @@ namespace
         }
     }
 
-    // The giver followed now and since when, for the 20 min a giver is gone to at most (its tile may not be reached:
-    // the script gives no layer).
+    // The giver followed now and since when, for the 20 min a giver is gone to without getting 40 tiles nearer, 60 min
+    // in all (its tile may not be reached: the script gives no layer).
     int32_t g_giverFollowed = 0;
     DWORD g_giverFollowedLast = 0;
-    std::unordered_map<int32_t, DWORD> g_giverTime;     // ms followed in all, a giver
+    std::unordered_map<int32_t, GiverClock::State> g_giverTime;     // the clock of a giver (GiverClock::step)
 
     // The order's head and the quests skipped before it (the owner, 2026-11-17): the first of the list neither done
     // nor failed is «next»; each before the goal picked is skipped with its reason, logged once in 30 min. The goal
@@ -5754,6 +5755,7 @@ namespace
             {
                 s_visitedGames = AgentSave::newGames();
                 s_visited.clear();
+                g_giverTime.clear();     // the last hero's giver clocks (GiverClock) go with the givers it came to
                 s_visitedRead = true;
             }
             if (!s_visitedRead)
@@ -5875,7 +5877,7 @@ namespace
                 }
                 const double off = std::hypot(heroX / kTileSize - (q.x + 0.5), heroY / kTileSize - (q.y + 0.5));
                 const auto spent = g_giverTime.find(q.number);
-                if (off < 20.0 || (spent != g_giverTime.end() && spent->second > 1200000))
+                if (off < 20.0 || (spent != g_giverTime.end() && GiverClock::over(spent->second)))
                 {
                     noteGiver(q.number, off < 20.0);
                     if (off < 20.0)
@@ -6560,7 +6562,10 @@ namespace
         {
             if (g_giverFollowed == g.number && now - g_giverFollowedLast < 30000)
             {
-                g_giverTime[g.number] += now - g_giverFollowedLast;
+                GiverClock::step(g_giverTime[g.number],
+                                 std::hypot(static_cast<double>(g.x - heroX), static_cast<double>(g.y - heroY)) /
+                                     kTileSize,
+                                 now - g_giverFollowedLast);
             }
             g_giverFollowed = g.number;
             g_giverFollowedLast = now;
