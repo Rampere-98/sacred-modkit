@@ -4161,10 +4161,11 @@ namespace
                    int32_t& outY)
     {
         // The states belong to one game: a load starts them again (a closer «tried» in a save later than this one was not).
-        static unsigned s_closerGeneration = AgentSave::generation();
-        if (s_closerGeneration != AgentSave::generation())
+        // loads(), not generation(): that one counts the saves too, and a save every 10 min emptied this (review 22-12).
+        static unsigned s_closerGeneration = AgentSave::loads();
+        if (s_closerGeneration != AgentSave::loads())
         {
-            s_closerGeneration = AgentSave::generation();
+            s_closerGeneration = AgentSave::loads();
             g_closerState.clear();
             g_closerAt.clear();
         }
@@ -4693,10 +4694,10 @@ namespace
         }
         static std::unordered_map<int32_t, DWORD> s_lastAt;
         // The debounce belongs to one game: a load starts it again (review 21-12, C4).
-        static unsigned s_lastGeneration = AgentSave::generation();
-        if (s_lastGeneration != AgentSave::generation())
+        static unsigned s_lastGeneration = AgentSave::loads();
+        if (s_lastGeneration != AgentSave::loads())
         {
-            s_lastGeneration = AgentSave::generation();
+            s_lastGeneration = AgentSave::loads();
             s_lastAt.clear();
         }
         std::optional<uint32_t> lastAt;
@@ -5753,10 +5754,11 @@ namespace
             static std::unordered_map<int32_t, std::pair<int, int>> s_visitedWhen;    // level, quests done
             static std::unordered_map<int32_t, DWORD> s_visitedTick;
             // A load puts the hero elsewhere: the giver clocks start again (review 4061141c).
-            static unsigned s_giverGeneration = AgentSave::generation();
-            if (s_giverGeneration != AgentSave::generation())
+            // loads(): generation() counts the saves too and the 20 min clock never ran out (review 22-12).
+            static unsigned s_giverGeneration = AgentSave::loads();
+            if (s_giverGeneration != AgentSave::loads())
             {
-                s_giverGeneration = AgentSave::generation();
+                s_giverGeneration = AgentSave::loads();
                 g_giverTime.clear();
             }
             // A new game in this process: the givers the last hero came to are new again (the file is deleted by
@@ -8490,13 +8492,14 @@ namespace
                 static std::unordered_map<uint64_t, int> s_noWay;
                 static std::unordered_map<uint64_t, double> s_closest;   // see the far-approach evidence below
                 static std::unordered_map<uint64_t, DWORD> s_noWayAt;    // tick when the last «no way» block of each tile ends
-                static unsigned s_noWayGeneration = AgentSave::generation();
+                // loads(): with generation() each save emptied the count and every «no way found» was «time 1» (review 22-12).
+                static unsigned s_noWayGeneration = AgentSave::loads();
                 static const DWORD kNoWayMs[] = {180000, 900000, 2700000, 7200000};
                 // The counts belong to one game: a load (another hero, another map) starts them again, and failures
                 // more than an hour apart do not add up (review 21-12: a stale count parks a goal too soon).
-                if (s_noWayGeneration != AgentSave::generation())
+                if (s_noWayGeneration != AgentSave::loads())
                 {
-                    s_noWayGeneration = AgentSave::generation();
+                    s_noWayGeneration = AgentSave::loads();
                     s_noWay.clear();
                     s_closest.clear();
                     s_noWayAt.clear();
@@ -11411,9 +11414,9 @@ namespace
                     };
                     static std::unordered_map<uint32_t, FetchState> s_fetch;
                     static unsigned s_fetchGeneration = ~0u;
-                    if (s_fetchGeneration != AgentSave::generation())
+                    if (s_fetchGeneration != AgentSave::loads())
                     {
-                        s_fetchGeneration = AgentSave::generation();
+                        s_fetchGeneration = AgentSave::loads();
                         s_fetch.clear();
                     }
                     constexpr int kMaxFetchTries = 3;

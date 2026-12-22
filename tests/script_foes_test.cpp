@@ -32,7 +32,10 @@ int main()
     CHECK(seekSpot(10261, 4112, 658, spots) == 1);
     // Far away it is not in fight mode.
     CHECK(seekSpot(10261, 3185, 1954, spots) == -1);
-    // At 4112,640: 25.5 tiles from spot 1 and 22.8 from spot 2 (idx 2): within the 30, and not within 20.
+    // The journal's centre 4084,659 is 33.5 tiles from guard spot 1: within the 45, and outside the 30 it used to be.
+    CHECK(seekSpot(10261, 4084, 659, spots) == 1);
+    CHECK(seekSpot(10261, 4084, 659, spots, 30.0) == -1);
+    // At 4112,640: 25.5 tiles from spot 1 and 22.8 from spot 2 (idx 2): within the seek radius, and not within 20.
     CHECK(seekSpot(10261, 4112, 640, spots) == 2);
     CHECK(seekSpot(10261, 4112, 640, spots, 20.0) == -1);
     // A quest whose spots are not foes (1202: a walk-to spot) never switches the seek on; nor another quest's foes.

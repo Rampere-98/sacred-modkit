@@ -24,7 +24,8 @@ namespace ScriptFoes
         const char* name;
     };
 
-    inline constexpr double kSeekTiles = 30.0;      // the hero this near a foe spot of its quest: the fights there are sought
+    inline constexpr double kSeekTiles = 45.0;      // the hero this near a foe spot of its quest: the fights there are sought
+                                                    // (30 left 10261's journal centre, 33.5 tiles from its guards, outside)
     inline constexpr double kFoeSpotTiles = 20.0;   // a foe this near a foe spot of the quest is the quest's
 
     inline bool containsNoCase(std::string_view hay, std::string_view needle)
