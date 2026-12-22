@@ -118,6 +118,7 @@ at once; "Guardar en SacredBild.ini" writes them to the ini. Esc or Home closes 
 | Debug | D3DStats | 0 | Frame statistics, hitches and texture memory in `SacredBild.log`, and the world view's time by pass (`passes:` lines). |
 | Debug | Profiler | 0 | Sampling profiler; writes `SacredBild-profile.txt` every 15 s. |
 | Debug | ProfilerIntervalUs | 500 | Sampling interval. |
+| Debug | AddrHeaps | 0 | `AddrHeaps:` lines in `SacredBild.log` with each address-space census (at most every 10 min, on a thread of its own): the reserved, committed and allocated memory of each Windows heap and which is the dll's. Needs Windows 10 build 20348 or later; turns itself off if one reading takes over 200 ms. |
 | Debug | UiTrace | 0 | Scroll Lock logs one UI frame's draws (`UiTrace:` lines: position, UI frame, calling game code) and popups set during the next 5 s. |
 | Agent | SaveZlibLevel | 0 | The zlib level of the game's save compressor: 0 = leave the game as it is (level 9), 1 to 9 = that level (a lower one freezes the screen less per save: about 2.9 s at 9, 0.5 s at 6, for a few percent more disk). The game loads the result as before. The patch is made only if the bytes in the exe are the expected ones; the log says `SaveZlib:` either way. |
 | Debug | CrashDump | 1 | Minidump next to the exe on a crash: 0 = off, 1 = stacks and the memory they point to (small), 2 = all memory (for the game's globals; hundreds of MB). |

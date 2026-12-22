@@ -1,7 +1,9 @@
 #include "game/agent_save.h"
 #include "game/act.h"
 #include "game/addr_census.h"
+#include "game/addr_heaps.h"
 #include "game/cheats.h"
+#include "config/debug.h"
 
 #include <cstdlib>
 #include <atomic>
@@ -24,6 +26,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <format>
+#include <thread>
+#include <utility>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -392,6 +397,107 @@ namespace
         }
     }
 
+    // HEAP_SUMMARY (heapapi.h, Windows 10 build 20348 and later), declared here so the SDK version does not matter.
+    struct HeapSummaryRaw
+    {
+        DWORD cb;
+        SIZE_T cbAllocated, cbCommitted, cbReserved, cbMaxReserve;
+    };
+    using HeapSummaryFn = BOOL(WINAPI*)(HANDLE, DWORD, HeapSummaryRaw*);
+
+    // One heap's summary; a handle that went away since GetProcessHeaps (the page warns of it) must not end the game.
+    bool summaryOf(HeapSummaryFn fn, HANDLE heap, HeapSummaryRaw& out)
+    {
+        __try
+        {
+            out = HeapSummaryRaw{};
+            out.cb = sizeof(out);
+            return fn(heap, 0, &out) != FALSE;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    // All the process's heaps, one row each; `slowestUs` the dearest HeapSummary call. 0 rows: not available.
+    size_t readHeaps(AddrHeaps::Row* rows, size_t max, uint32_t& slowestUs)
+    {
+        static const HeapSummaryFn fn =
+            reinterpret_cast<HeapSummaryFn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapSummary")));
+        slowestUs = 0;
+        HANDLE handles[128];
+        const DWORD n = GetProcessHeaps(128, handles);
+        if (!fn || n == 0 || n > 128)
+        {
+            return 0;
+        }
+        LARGE_INTEGER freq{};
+        QueryPerformanceFrequency(&freq);
+        size_t k = 0;
+        for (DWORD i = 0; i < n && k < max; ++i)
+        {
+            LARGE_INTEGER t0{}, t1{};
+            QueryPerformanceCounter(&t0);
+            HeapSummaryRaw s{};
+            const bool ok = summaryOf(fn, handles[i], s);
+            QueryPerformanceCounter(&t1);
+            slowestUs = std::max(slowestUs, static_cast<uint32_t>((t1.QuadPart - t0.QuadPart) * 1000000 / freq.QuadPart));
+            if (ok)
+            {
+                rows[k++] = {reinterpret_cast<uintptr_t>(handles[i]), s.cbAllocated, s.cbCommitted, s.cbReserved};
+            }
+            if (slowestUs > 200000)
+            {
+                break;      // too dear: the caller turns the probe off
+            }
+        }
+        return k;
+    }
+
+    // The worker: one reading of the heaps (never on the game's thread; at most one at a time, one every 10 min).
+    void heapsWorker(std::vector<AddrCensus::Region> cut)
+    {
+        static uint64_t s_ours = 0;
+        static bool s_off = false;
+        AddrHeaps::Row rows[128], before[128];
+        uint32_t slowest = 0;
+        if (s_off) { return; }
+        if (!s_ours)
+        {
+            // Which heap is the dll's CRT: a 16 MB block taken with malloc, kept for the second reading only.
+            const size_t nb = readHeaps(before, 128, slowest);
+            void* block = std::malloc(16u << 20);
+            const size_t na = block ? readHeaps(rows, 128, slowest) : 0;
+            std::free(block);
+            const int idx = na ? AddrHeaps::grewBy(before, nb, rows, na, 12u << 20) : -1;
+            s_ours = idx >= 0 ? rows[idx].handle : 1;     // 1 = looked and not found, not looked again
+            LOG("AddrHeaps: the dll's malloc is served by {}", idx >= 0 ? std::format("heap {:x}", s_ours) : std::string("no heap found"));
+        }
+        const size_t n = readHeaps(rows, 128, slowest);
+        if (!n)
+        {
+            s_off = true;
+            LOG("AddrHeaps: HeapSummary not available (needs Windows 10 build 20348 or later): probe off");
+            return;
+        }
+        char text[400];
+        AddrHeaps::format(rows, n, s_ours, text, sizeof text);
+        LOG("AddrHeaps: {} (slowest HeapSummary {:.1f} ms)", text, slowest / 1000.0);
+        for (const AddrCensus::Region& r : cut)
+        {
+            if (const int o = AddrHeaps::ownerOf(rows, n, r.base, r.size); o >= 0)
+            {
+                LOG("AddrHeaps:   the region of {} MB at {:x} is the first segment of heap {:x}", r.size >> 20, r.base, rows[o].handle);
+            }
+        }
+        if (slowest > 200000)
+        {
+            s_off = true;
+            LOG("AddrHeaps: a HeapSummary call took {:.0f} ms: probe off for this run", slowest / 1000.0);
+        }
+    }
+
     // One census of the address space (the study of 21-12: the largest free piece fell 2046 -> 31 MB in 47 h): logged
     // every 6th reading (30 min) or when the largest piece moved 32 MB since the last one logged, with what appeared
     // inside the big holes since the previous reading.
@@ -428,6 +534,21 @@ namespace
                     : cut[i].kind == AddrCensus::Kind::Reserved ? "reserved"
                                                                 : "image",
                     cut[i].base);
+            }
+            if (Config::debug.addrHeaps)
+            {
+                static DWORD s_heapsAt = 0;
+                static std::atomic<bool> s_heapsBusy{false};
+                const DWORD tick = GetTickCount();
+                if ((!s_heapsAt || tick - s_heapsAt >= 600000) && !s_heapsBusy.exchange(true))
+                {
+                    s_heapsAt = tick ? tick : 1;
+                    std::vector<AddrCensus::Region> keep(cut, cut + std::min<size_t>(n, 6));
+                    std::thread([keep = std::move(keep)]() mutable {
+                        heapsWorker(std::move(keep));
+                        s_heapsBusy = false;
+                    }).detach();
+                }
             }
         }
         s_prev.swap(s_cur);
