@@ -153,6 +153,16 @@ int main()
         CHECK(w.r[0].largestMb == 560 && w.r[2].largestMb == 410);
     }
 
+    // giveUpSave: the close's save waited for past the 10 min while a load in place still fits (A4, 22-12 14:23).
+    {
+        CHECK(!giveUpSave(9u * 60u * 1000u, {100, 200}));           // the first 10 min, whatever the space
+        CHECK(!giveUpSave(10u * 60u * 1000u, {367, 598}));          // A4's reading: room to wait
+        CHECK(!giveUpSave(29u * 60u * 1000u, {367, 598}));
+        CHECK(giveUpSave(30u * 60u * 1000u, {367, 598}));           // 30 min at most
+        CHECK(giveUpSave(10u * 60u * 1000u, {299, 598}));           // a load in place would not fit: no waiting
+        CHECK(giveUpSave(10u * 60u * 1000u, {367, 449}));
+    }
+
     if (g_failed)
     {
         std::printf("mem_warn_test: %d failed\n", g_failed);

@@ -620,6 +620,32 @@ namespace
         logCensus();
     }
 
+    // The clean close's save not made yet: end without it now? Read every 30 s once the first wait is over.
+    bool exitSaveGivenUp(DWORD now, DWORD askedAt)
+    {
+        const uint32_t waited = now - askedAt;
+        if (waited < MemWarn::kExitWaitMs)
+        {
+            return false;
+        }
+        static DWORD s_readAt = 0;
+        static MemWarn::Reading s_reading{};
+        if (!s_readAt || now - s_readAt >= 30000)
+        {
+            size_t largest = 0, total = 0;
+            measureFreeSpace(largest, total);
+            s_reading = {static_cast<uint32_t>(largest >> 20), static_cast<uint32_t>(total >> 20)};
+            if (!s_readAt)
+            {
+                LOG("AgentSave: the close's save not made in 10 min ({} MB free in one piece, {} MB in all): {}", s_reading.largestMb,
+                    s_reading.totalMb,
+                    MemWarn::giveUpSave(waited, s_reading) ? "no room to wait" : "waited for while a load still fits, 30 min at most");
+            }
+            s_readAt = now ? now : 1;
+        }
+        return MemWarn::giveUpSave(waited, s_reading);
+    }
+
     // The game is closed by the dll on its own only where saving and loading are automatic (Act, SaveLoad: the training
     // copies). In a copy where they are not (the owner's, with the assistant) closing it is the player's, never ours
     // (the coordinator, 2026-12-21, review K3). Told once in 10 min, whatever the place.
@@ -1018,11 +1044,13 @@ void AgentSave::onFrame()
         LOG("AgentSave: no GAME{:02d} yet: this new game is the copy's", g_slot);
     }
     // restartClean: the save was sent 10 s ago (it takes ~3 s): the map written here, in this thread, and the process
-    // ends; ten minutes after it was asked with no save made (none could be: no calm, no space), it ends anyway.
+    // ends; ten minutes after it was asked with no save made (none could be: no calm, no space), it ends anyway when a
+    // load in place no longer fits, and after 30 min whatever the space (A4, 22-12 14:23: shut in a cave for the ten
+    // minutes, closed with 367 MB in one piece and the 21 min since the last save lost, a quest done among them).
     if (g_exitAfterSave &&
         ((g_actionSave && g_actionAt && now - g_actionAt >= 10000 && static_cast<int>(g_actionAt - g_exitAskedAt) >= 0 &&
           (slotWrittenSince(g_exitAskedAt) || now - g_actionAt >= 30000)) ||
-         now - g_exitAskedAt >= 600000))
+         exitSaveGivenUp(now, g_exitAskedAt)))
     {
         const bool saved = g_actionSave && g_actionAt && static_cast<int>(g_actionAt - g_exitAskedAt) >= 0 && !g_saveWanted;
         MapMemory::save(now, 0);

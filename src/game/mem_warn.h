@@ -30,11 +30,24 @@ namespace MemWarn
     constexpr uint32_t kSoonWaitMs = 30u * 60u * 1000u;      // CloseSoon waits this long for a calm moment, then closes
     constexpr uint32_t kNowWaitMs = 5u * 60u * 1000u;        // CloseNow waits this long
 
+    constexpr uint32_t kExitWaitMs = 10u * 60u * 1000u;      // the clean close waits this long for its save
+    constexpr uint32_t kExitWaitMaxMs = 30u * 60u * 1000u;   // ... and up to this while a load in place still fits
+
     struct Reading
     {
         uint32_t largestMb;
         uint32_t totalMb;
     };
+
+    // The clean close's save has not been made after waitedMs (a fight, a closed area): end without it now?
+    inline bool giveUpSave(uint32_t waitedMs, Reading now)
+    {
+        if (waitedMs < kExitWaitMs)
+        {
+            return false;
+        }
+        return waitedMs >= kExitWaitMaxMs || MemGuard::tooTightToLoad(now.largestMb, now.totalMb);
+    }
 
     // The last three readings, oldest first; n counts how many are filled (0..3).
     struct Window
