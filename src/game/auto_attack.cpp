@@ -5750,6 +5750,15 @@ namespace
             static DWORD s_valuesAt = 0;
             static std::vector<int32_t> s_visited;
             static bool s_visitedRead = false;
+            static std::unordered_map<int32_t, std::pair<int, int>> s_visitedWhen;    // level, quests done
+            static std::unordered_map<int32_t, DWORD> s_visitedTick;
+            // A load puts the hero elsewhere: the giver clocks start again (review 4061141c).
+            static unsigned s_giverGeneration = AgentSave::generation();
+            if (s_giverGeneration != AgentSave::generation())
+            {
+                s_giverGeneration = AgentSave::generation();
+                g_giverTime.clear();
+            }
             // A new game in this process: the givers the last hero came to are new again (the file is deleted by
             // AgentSave; the list in memory was left: review 21-12, C3).
             static unsigned s_visitedGames = AgentSave::newGames();
@@ -5759,6 +5768,8 @@ namespace
                 s_visited.clear();
                 g_giverTime.clear();     // the last hero's giver clocks (GiverClock) go with the givers it came to
                 g_visitCount.clear();
+                s_visitedWhen.clear();
+                s_visitedTick.clear();
                 s_visitedRead = true;
             }
             if (!s_visitedRead)
@@ -5824,13 +5835,11 @@ namespace
                 }
                 if (onOffer && !inJournal)
                 {
-                    static std::unordered_map<int32_t, std::pair<int, int>> s_visitedWhen;    // level, quests done
                     if (const auto v = std::find(s_visited.begin(), s_visited.end(), q.number); v != s_visited.end())
                     {
                         const auto [when, fresh] = s_visitedWhen.try_emplace(q.number, heroLv, g_questsDone);
                         // A DQ_ giver may not be there when its quest is not active (QIS_OnSetUp<n>, Manolito's block
                         // BR): gone to again after 30 min too, not left for good.
-                        static std::unordered_map<int32_t, DWORD> s_visitedTick;
                         const auto [tick, freshTick] = s_visitedTick.try_emplace(q.number, now);
                         // The wait grows with each time it found nothing: 30 min, 2 h, 8 h, 24 h (VisitAgain).
                         const auto visits = g_visitCount.find(q.number);
