@@ -10521,9 +10521,35 @@ namespace
                     // A goal inside a house on this layer, shut in by its walls (the game's tile data): in by the
                     // door on the hero's side, not at the wall nearest the goal. Once at the door (or inside), the
                     // goal again: the door handling opens it on the way.
-                    int dx = 0, dy = 0;
+                    int dx = 0, dy = 0, noGateBlock = 0;
                     const bool indoors = std::hypot(gtx - htx, gty - hty) > 2.0 &&
-                                         MapMemory::doorInto(layer, gtx, gty, htx, hty, dx, dy);
+                                         MapMemory::doorInto(layer, gtx, gty, htx, hty, dx, dy, &noGateBlock);
+                    // Diagnostic only, once per goal (quest 15016, A4/A5 22-12: a goal in a building block with no door
+                    // known is taken as «there», 0.45 h lost): the tiles round the goal, to see whether a door was not
+                    // read (then the fix is to read the perimeter on foot) or the building has no way in.
+                    if (noGateBlock > 0)
+                    {
+                        static std::unordered_set<uint64_t> s_noGateTold;
+                        const uint64_t noGateKey = (static_cast<uint64_t>(static_cast<uint32_t>(layer) & 0xFF) << 56) ^
+                                                   (static_cast<uint64_t>(static_cast<uint32_t>(gtx)) << 28) ^
+                                                   static_cast<uint32_t>(gty);
+                        if (s_noGateTold.insert(noGateKey).second)
+                        {
+                            std::string rows;
+                            for (int ry = gty - 5; ry <= gty + 5; ++ry)
+                            {
+                                rows += rows.empty() ? "" : "|";
+                                for (int rx = gtx - 5; rx <= gtx + 5; ++rx)
+                                {
+                                    const int walk = ClickWalk::walkable(layer, rx, ry);
+                                    rows += Whereabouts::reachable(rx, ry) == 1 ? 'R' : walk == 1 ? 'w' : walk == 0 ? '#' : '?';
+                                }
+                            }
+                            LOG("AutoAttack: the goal {},{} (layer {}, quest {}) lies in a block of {} building tiles with no door "
+                                "known: tiles within 5 (x {}..{}, rows from y {}): {}",
+                                gtx, gty, layer, goalWalked().number, noGateBlock, gtx - 5, gtx + 5, gty - 5, rows);
+                        }
+                    }
                     if (indoors && std::hypot(dx - htx, dy - hty) <= 1.5)
                     {
                         // At the door: used if shut (each 3 s), and through it, a tile on toward the goal (a house's

@@ -49,7 +49,9 @@ namespace MapMemory
     // to go in by, the one on the way from the hero (the player, 2026-11-13: «el agente tiene que saber que va a
     // entrar en el interior y necesita entrar por algún lado; buscamos una puerta en la dirección del interior»).
     // False when the goal is not shut in, the hero is already inside, or no door of it is known.
-    bool doorInto(int layer, int goalX, int goalY, int heroX, int heroY, int& doorX, int& doorY);
+    // `noGateBlock`, when given, gets the building tiles of the block the goal lies in when that block has no door
+    // known (the false return for that reason alone: a diagnostic, nothing else changes); untouched otherwise.
+    bool doorInto(int layer, int goalX, int goalY, int heroX, int heroY, int& doorX, int& doorY, int* noGateBlock = nullptr);
     // The doors that open, known on `layer` within the box [x0, x1) x [y0, y1): their tiles.
     std::vector<std::pair<int, int>> doorsThatOpen(int layer, int x0, int y0, int x1, int y1);
     // The walk's length in tiles along a route (the player, 2026-11-11: «la distancia de la ruta entera», not the

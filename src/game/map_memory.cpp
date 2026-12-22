@@ -1834,7 +1834,7 @@ void MapMemory::noteDoor(int layer, int tileX, int tileY, bool opens)
     g_doorTiles[doorKey(layer, tileX, tileY)] = opens;
 }
 
-bool MapMemory::doorInto(int layer, int goalX, int goalY, int heroX, int heroY, int& doorX, int& doorY)
+bool MapMemory::doorInto(int layer, int goalX, int goalY, int heroX, int heroY, int& doorX, int& doorY, int* noGateBlock)
 {
     // The room: the walkable squares reached from the goal without crossing a door, a wall or a building, within
     // 24 tiles. Reaching the box's edge or an unread square means open ground, not indoors.
@@ -1892,6 +1892,10 @@ bool MapMemory::doorInto(int layer, int goalX, int goalY, int heroX, int heroY, 
         }
         if (gates.empty() || block.size() >= 500)
         {
+            if (gates.empty() && noGateBlock)
+            {
+                *noGateBlock = static_cast<int>(block.size());
+            }
             return false;
         }
         double best = 1e9;
