@@ -31,6 +31,7 @@ int main()
     CHECK(out[0].handle == 0x1230000 && out[1].handle == 0x5a0000 && out[2].handle == 0x7000000);
     CHECK(AddrHeaps::top(rows, 2, out, 3) == 2 && out[0].handle == 0x5a0000);
     CHECK(AddrHeaps::top(rows, 0, out, 3) == 0);
+    CHECK(AddrHeaps::top(rows, 5, out, 3) == 3);   // the two calls above overwrote out
     CHECK(AddrHeaps::restReserved(rows, 5, out, 3) == (100 + 4) * MB);   // 0x230000 and 0x9000000 are the others
     CHECK(AddrHeaps::ownerOf(rows, 5, 0x1200000, 0x200000) == 2);        // the handle is inside the region
     CHECK(AddrHeaps::ownerOf(rows, 5, 0x1240000, 0x200000) == -1);       // after the handle: none
