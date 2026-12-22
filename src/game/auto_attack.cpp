@@ -13364,6 +13364,11 @@ static void watchStuck(DWORD now, const cCreature* self)
                 LOG("AgentStuck: off the horse freed nothing at tile {},{}: the horse is not the cause here", s_dismountX,
                     s_dismountY);
             }
+            else
+            {
+                LOG("AgentStuck: off the horse freed the hero at tile {},{}: {} tiles on after {} ms", s_dismountX,
+                    s_dismountY, movedTiles, static_cast<uint32_t>(now - s_dismountAt));
+            }
             g_onFootUntil = now + HorseJam::footMs(outcome);   // freed: 5 min on foot; not: back in the saddle at once
             s_dismountAt = 0;
         }
@@ -13399,6 +13404,11 @@ static void watchStuck(DWORD now, const cCreature* self)
         for (const HorseSpot& spot : s_horseFailed)
         {
             facts.failedHere += std::abs(spot.x - tileX) <= 10 && std::abs(spot.y - tileY) <= 10 ? 1u : 0u;
+        }
+        for (const AggroFoe& foe : g_aggroFoes)
+        {
+            facts.foeNear = facts.foeNear || std::hypot(static_cast<double>(foe.x - self->x),
+                                                        static_cast<double>(foe.y - self->y)) < HorseJam::kFoeNearTiles * kTileSize;
         }
         if (HorseJam::decide(facts) == HorseJam::Action::Dismount)
         {

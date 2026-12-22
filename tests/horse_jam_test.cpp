@@ -24,7 +24,7 @@ constexpr uint32_t NO_FIGHT = 600 * S;
 
 static Facts facts(uint32_t stuck, uint32_t mounted, bool walking = true, uint32_t sinceFight = NO_FIGHT, uint32_t failed = 0)
 {
-    return Facts{stuck, mounted, walking, sinceFight, failed};
+    return Facts{stuck, mounted, walking, sinceFight, failed, false};
 }
 
 int main()
@@ -66,6 +66,16 @@ int main()
         CHECK(judge(40, 60 * S) == Outcome::Freed);                         // it got going, late
         CHECK(judge(6, 20 * S) == Outcome::NotFreed);
         CHECK(judge(2, 45 * S) == Outcome::NotFreed);
+    }
+
+    // 5b. A hostile within 8 tiles (A5 01:27:49: off the horse with one at 2 tiles, the last blow 15 s old): stay in the
+    //     saddle, whatever else holds; without one the same facts dismount.
+    {
+        Facts f = facts(20 * S, 20 * S);
+        CHECK(decide(f) == Action::Dismount);
+        f.foeNear = true;
+        CHECK(decide(f) == Action::Stay);
+        CHECK(kFoeNearTiles == 8.0);
     }
 
     // 6. Only a dismount that freed the hero costs the 5 min on foot (before: 5 min every time).

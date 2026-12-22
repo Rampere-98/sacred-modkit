@@ -22,6 +22,7 @@ namespace HorseJam
     constexpr uint32_t kJudgeAfterMs = 20u * 1000u;   // after a dismount, this long to see it free the hero
     constexpr int kFreedTiles = 6;                    // moved more than this from the dismount: freed (as watchStuck)
     constexpr uint32_t kFootMs = 5u * 60u * 1000u;    // on foot after a dismount that freed the hero
+    constexpr double kFoeNearTiles = 8.0;             // a hostile nearer than this: no dismount (the last blow may be old)
 
     struct Facts
     {
@@ -30,6 +31,7 @@ namespace HorseJam
         bool walking;           // ClickWalk::routing() || g_questTravel: a walk that goes nowhere
         uint32_t sinceFightMs;  // ms since the last fight (foughtWithin); a large value when none
         uint32_t failedHere;    // dismounts within 10 tiles of here that did not free the hero (this process)
+        bool foeNear = false;   // a hostile within kFoeNearTiles: the horse stays under the hero (A5 01:27:49: off it with one at 2)
     };
 
     enum class Action : uint8_t { Stay, Dismount };
@@ -40,7 +42,7 @@ namespace HorseJam
         {
             return Action::Stay;
         }
-        if (f.sinceFightMs < kFightQuietMs)
+        if (f.sinceFightMs < kFightQuietMs || f.foeNear)
         {
             return Action::Stay;
         }
