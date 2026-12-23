@@ -23,6 +23,7 @@ namespace OrderClock
         uint32_t pending = 0;   // time of this visit since it last got nearer
         uint32_t way = 0;       // time of this visit taken as the way so far
         double visit = 0.0;     // the nearest in this visit, tiles
+        double start = 0.0;     // where this visit began, tiles
         double prev = 0.0;      // the distance at the tick before, tiles
     };
 
@@ -33,6 +34,7 @@ namespace OrderClock
         s.pending = 0;
         s.way = 0;
         s.visit = distanceTiles;
+        s.start = distanceTiles;
         s.prev = distanceTiles;
     }
 
@@ -44,13 +46,17 @@ namespace OrderClock
         if (gapMs >= kVisitGapMs || distanceTiles - s.prev > kJumpTiles)
         {
             s.spent += s.pending;
-            if (distanceTiles > s.visit + kNearerTiles)
+            // What the last visit got nearer and is lost again gained nothing: that share of its way counts (all of
+            // it when the hero is back where the visit began or farther; a few tiles lost after a long way, little).
+            if (distanceTiles > s.visit && s.start > s.visit)
             {
-                s.spent += s.way;   // what the last visit got nearer is lost: its way gained nothing
+                const double lost = (distanceTiles - s.visit) / (s.start - s.visit);
+                s.spent += lost >= 1.0 ? s.way : static_cast<uint32_t>(s.way * lost);
             }
             s.pending = 0;
             s.way = 0;
             s.visit = distanceTiles;
+            s.start = distanceTiles;
         }
         else if (distanceTiles > kAtGoalTiles)
         {

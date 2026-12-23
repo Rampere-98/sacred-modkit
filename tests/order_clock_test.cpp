@@ -120,6 +120,34 @@ int main()
         CHECK(d == 200.0);
         CHECK(stalled < 120000);
     }
+    // A long way with a few tiles lost in a fight (review 23-12 of d5bfb6b3): only that share of the way counts.
+    {
+        Stall s;
+        reset(s, 2500.0);
+        uint32_t stalled = 0;
+        double d = 2500.0;
+        for (int i = 0; i < 2000; ++i)           // 33 min, 2000 tiles nearer
+        {
+            d -= 1.0;
+            stalled = tick(s, 1000, d);
+        }
+        stalled = tick(s, 40000, 515.0);         // a fight of 40 s leaves it 15 tiles farther off
+        CHECK(stalled < 40000);
+    }
+    // Dead after 2400 tiles of way and back in the world 800 off: a third of the way was lost.
+    {
+        Stall s;
+        reset(s, 2500.0);
+        uint32_t stalled = 0;
+        double d = 2500.0;
+        for (int i = 0; i < 2400; ++i)
+        {
+            d -= 1.0;
+            stalled = tick(s, 1000, d);
+        }
+        stalled = tick(s, 60000, 900.0);
+        CHECK(stalled > 780000 && stalled < 830000);
+    }
     // A jump that leaves the hero farther off within a tick (a portal, stairs) begins another visit (review 23-12, 2):
     // the way back is no stall.
     {
