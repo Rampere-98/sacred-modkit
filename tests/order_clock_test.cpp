@@ -30,7 +30,7 @@ int main()
         }
         CHECK(stalled == 599000);
         stalled = tick(s, 3600000, 2582.0);      // back an hour later, from far off
-        CHECK(stalled == 599000);                // what stalled before is kept
+        CHECK(stalled == 600000);                // what stalled before is kept, and the second of way there, now lost
         double d = 2582.0;
         for (int i = 0; i < 1996; ++i)           // a tile a second, down to 586
         {
@@ -38,7 +38,7 @@ int main()
             stalled = tick(s, 1000, d);
         }
         CHECK(d == 586.0);
-        CHECK(stalled < 599000 + 15000);         // never more than the last ten tiles' seconds on top
+        CHECK(stalled < 600000 + 15000);         // never more than the last ten tiles' seconds on top
         for (int i = 0; i < 590; ++i)            // then it stands there: that counts, on top of the 10 min
         {
             stalled = tick(s, 1000, 586.0);
@@ -79,6 +79,67 @@ int main()
             }
         }
         CHECK(stalled == 1500000);
+    }
+    // Getting 100 tiles nearer and being thrown back to where it began, over and over (review 23-12, 1): the way of
+    // a visit that is lost counts, so the 20 min are reached.
+    {
+        Stall s;
+        reset(s, 500.0);
+        uint32_t stalled = 0;
+        uint32_t afterFirst = 0;
+        for (int visit = 0; visit < 5; ++visit)
+        {
+            stalled = tick(s, 40000, 500.0);     // back at the start after 40 s away
+            for (int i = 1; i <= 600; ++i)       // 10 min getting 100 tiles nearer
+            {
+                stalled = tick(s, 1000, 500.0 - i / 6.0);
+            }
+            if (visit == 0)
+            {
+                afterFirst = stalled;
+            }
+        }
+        CHECK(afterFirst < 120000);              // the first way is no stall
+        CHECK(stalled > 1200000);
+    }
+    // A way taken up again where it was left (a fight on the way, 40 s) is still the way.
+    {
+        Stall s;
+        reset(s, 1000.0);
+        uint32_t stalled = 0;
+        double d = 1000.0;
+        for (int leg = 0; leg < 8; ++leg)
+        {
+            stalled = tick(s, 40000, d);
+            for (int i = 0; i < 100; ++i)
+            {
+                d -= 1.0;
+                stalled = tick(s, 1000, d);
+            }
+        }
+        CHECK(d == 200.0);
+        CHECK(stalled < 120000);
+    }
+    // A jump that leaves the hero farther off within a tick (a portal, stairs) begins another visit (review 23-12, 2):
+    // the way back is no stall.
+    {
+        Stall s;
+        reset(s, 100.0);
+        uint32_t stalled = 0;
+        for (int i = 0; i < 5; ++i)
+        {
+            stalled = tick(s, 1000, 100.0);
+        }
+        CHECK(stalled == 5000);
+        stalled = tick(s, 1000, 900.0);
+        CHECK(stalled == 5000);
+        double d = 900.0;
+        for (int i = 0; i < 780; ++i)            // back down to 120, a tile a second
+        {
+            d -= 1.0;
+            stalled = tick(s, 1000, d);
+        }
+        CHECK(stalled < 20000);
     }
 
     if (g_failed)

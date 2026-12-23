@@ -5,7 +5,9 @@
 // visits. Before, «nearer» was measured against the nearest the hero had ever been, in any visit: a visit begun from
 // farther off never got nearer than that and only ran the clock (A5, 22-12 09:18: quest 15021 skipped «gone for 20
 // min, no step done nor nearer» 586 tiles from the goal after setting out 2582 tiles off, the best of an earlier
-// visit about 113). Pure code, only std; tests in tests/order_clock_test.cpp.
+// visit about 113). A way that is lost again (the next visit begins farther off than the last one got) was nothing
+// gained: its time counts then, so getting near and being thrown back over and over still ends (review 23-12).
+// Pure code, only std; tests in tests/order_clock_test.cpp.
 #include <cstdint>
 
 namespace OrderClock
@@ -13,12 +15,15 @@ namespace OrderClock
     constexpr uint32_t kVisitGapMs = 30u * 1000u;   // not gone for this long: another visit begins
     constexpr double kNearerTiles = 10.0;           // this much nearer within the visit: its time so far was the way
     constexpr double kAtGoalTiles = 15.0;           // within this of the goal no time counts (killing, waiting there)
+    constexpr double kJumpTiles = 60.0;             // this much farther in one tick: a jump (portal, stairs, a load)
 
     struct Stall
     {
         uint32_t spent = 0;     // stalled time of the visits before
         uint32_t pending = 0;   // time of this visit since it last got nearer
+        uint32_t way = 0;       // time of this visit taken as the way so far
         double visit = 0.0;     // the nearest in this visit, tiles
+        double prev = 0.0;      // the distance at the tick before, tiles
     };
 
     // A step done, or nearer than ever: all of it starts anew.
@@ -26,16 +31,25 @@ namespace OrderClock
     {
         s.spent = 0;
         s.pending = 0;
+        s.way = 0;
         s.visit = distanceTiles;
+        s.prev = distanceTiles;
     }
 
     // gapMs since the last tick of this goal. Returns the stalled time so far.
     inline uint32_t tick(Stall& s, uint32_t gapMs, double distanceTiles)
     {
-        if (gapMs >= kVisitGapMs)
+        // Another visit: after a gap, or a jump that leaves the hero farther off at once (the way back from there is
+        // a way too, not a stall).
+        if (gapMs >= kVisitGapMs || distanceTiles - s.prev > kJumpTiles)
         {
             s.spent += s.pending;
+            if (distanceTiles > s.visit + kNearerTiles)
+            {
+                s.spent += s.way;   // what the last visit got nearer is lost: its way gained nothing
+            }
             s.pending = 0;
+            s.way = 0;
             s.visit = distanceTiles;
         }
         else if (distanceTiles > kAtGoalTiles)
@@ -45,8 +59,10 @@ namespace OrderClock
         if (distanceTiles < s.visit - kNearerTiles)
         {
             s.visit = distanceTiles;
+            s.way += s.pending;
             s.pending = 0;
         }
+        s.prev = distanceTiles;
         return s.spent + s.pending;
     }
 }
